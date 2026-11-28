@@ -34,11 +34,11 @@
 import { readFileSync } from 'node:fs';
 
 // Packages that must have a real `test` task in the turbo graph.
-const EXPECTED_TEST_TASKS = ['@jpfig/ohara-front', 'edge-proxy'];
+const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy'];
 
-// @jpfig/ohara-front vitest suite (68 tests in 3 files on 2026-11-24; the
+// @jpfig/ohara-front vitest suite (69 tests in 4 files on 2026-11-28; the
 // seed copy guard moved out of schema.test.ts to scripts/check-seed-copies.mjs).
-const MIN_OHARA_FRONT_TESTS = 68;
+const MIN_OHARA_FRONT_TESTS = 69;
 const MAX_OHARA_FRONT_SKIPPED = 0;
 
 // edge-proxy Worker tests, services/edge-proxy/test (31 tests on 2026-11-25).
