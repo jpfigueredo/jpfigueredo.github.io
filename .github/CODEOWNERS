@@ -13,10 +13,12 @@
 /services/rust-api/.cargo/      @jpfigueredo
 /services/rust-api/Dockerfile   @jpfigueredo
 # What decides whether the end-to-end suite can be trusted: the network
-# guard, the browser it runs with and the pinned browser hashes, and which
-# scenarios are in quarantine. The scripts that verify the browser download
-# live in /scripts/, already covered above.
+# guard, the browser it runs with and the pinned browser hashes, which
+# scenarios are in quarantine, and the `e2e` script (package.json), which
+# decides whether the browser download is verified before the run. The
+# scripts that verify it live in /scripts/, already covered above.
 /e2e/playwright.config.ts   @jpfigueredo
 /e2e/steps/fixtures.ts      @jpfigueredo
 /e2e/browsers.sha256        @jpfigueredo
 /e2e/quarantine.json        @jpfigueredo
+/e2e/package.json           @jpfigueredo
