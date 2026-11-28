@@ -24,9 +24,11 @@ export const apps = {
 export type IframeMode = 'build' | 'dev';
 
 // iframe src for an embedded app. A build gets a same-origin path, so the
-// site served from any origin (GitHub Pages, `vite preview` of a local build)
-// embeds the apps of that same build. `vite dev` has no /apps/ routes, so
-// there the iframe points at the app's own dev server.
+// composed site (.pages, from scripts/compose-pages.sh) embeds the apps of
+// that same build wherever it is served: GitHub Pages, or `vite preview
+// --outDir ../.pages`. Previewing web/dist alone has no /apps/ (its SPA
+// fallback shows the site in the iframe). `vite dev` has no /apps/ routes
+// either, so there the iframe points at the app's own dev server.
 export function iframeSrc(app: EmbeddedApp, mode: IframeMode): string {
   return `${mode === 'dev' ? app.devUrl : app.basePath}index.html`;
 }
