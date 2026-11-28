@@ -79,20 +79,26 @@ describe('iframeSrc in a build', () => {
 
 describe('iframeSrc in vite dev', () => {
   it("points at each app's own dev server", () => {
-    expect(iframeSrc(apps.ohara, 'dev')).toBe('http://localhost:5174/index.html');
+    expect(iframeSrc(apps.ohara, 'dev')).toBe('http://localhost:5174/apps/ohara/front/index.html');
     expect(iframeSrc(apps.kafkaViz, 'dev')).toBe('http://localhost:5175/apps/kafka-viz/index.html');
   });
 
   it("uses the port each app's vite dev server is pinned to", async () => {
     for (const key of appKeys) {
-      const { server, base, devScript } = await devServerConfig(appDirs[key]);
+      const { server, devScript } = await devServerConfig(appDirs[key]);
       const devUrl = new URL(apps[key].devUrl);
       expect(server?.strictPort, `${appDirs[key]}: server.strictPort`).toBe(true);
       expect(server?.port, `${appDirs[key]}: server.port`).toBe(Number(devUrl.port));
       expect(devScriptProblems(devScript, server?.port), `${appDirs[key]}: dev script`).toEqual([]);
-      // vite dev serves the app under its `base`; a relative base ('./') is served at '/'.
-      const devBase = base && base.startsWith('/') ? base : '/';
-      expect(devUrl.pathname, `${appDirs[key]}: dev path`).toBe(devBase);
+    }
+  });
+
+  it('serves every app under the same path in dev as in a build (basePath)', async () => {
+    for (const key of Object.keys(apps) as (keyof typeof apps)[]) {
+      const { basePath, devUrl } = apps[key];
+      expect(new URL(devUrl).pathname, `${key}: devUrl path`).toBe(basePath);
+      const { base } = await devServerConfig(appDirs[key]);
+      expect(base, `${appDirs[key]}: base of the serve config`).toBe(basePath);
     }
   });
 

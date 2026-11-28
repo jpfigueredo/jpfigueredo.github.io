@@ -13,7 +13,7 @@ export interface EmbeddedApp {
 export const apps = {
   ohara: {
     basePath: '/apps/ohara/front/',
-    devUrl: 'http://localhost:5174/',
+    devUrl: 'http://localhost:5174/apps/ohara/front/',
   },
   kafkaViz: {
     basePath: '/apps/kafka-viz/',

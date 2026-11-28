@@ -47,9 +47,9 @@ const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy'
 const MIN_OHARA_FRONT_TESTS = 69;
 const MAX_OHARA_FRONT_SKIPPED = 0;
 
-// @jpfig/config vitest suite (7 tests in 1 file on 2026-11-28: iframe src by
+// @jpfig/config vitest suite (8 tests in 1 file on 2026-11-28: iframe src by
 // mode and the dev server ports).
-const MIN_CONFIG_TESTS = 7;
+const MIN_CONFIG_TESTS = 8;
 const MAX_CONFIG_SKIPPED = 0;
 
 // edge-proxy Worker tests, services/edge-proxy/test (31 tests on 2026-11-25).
