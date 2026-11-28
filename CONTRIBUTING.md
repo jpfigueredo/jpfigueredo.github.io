@@ -91,6 +91,75 @@ git tag v1.0.0-beta.2
 git push origin v1.0.0-beta.2
 ```
 
+## Workspaces and the registry
+
+yarn 1 links a workspace only when its version satisfies the range a sibling
+asks for. Otherwise it fetches that name from the npm registry, without a
+warning, and installs whatever is published there. A prerelease is enough to
+trigger it: `"*"` does not match `1.0.0-beta.1`, so while the `e2e` workspace
+was being added, `"web": "*"` installed an unrelated `web` package from npm.
+`workspace:*` is no way out: yarn 1.22 treats it as a version with no match.
+
+Rules:
+
+- **Internal names never resolve outside this repository.** `.npmrc` sends
+  the `@jpfig` scope to a closed local port, so any `@jpfig/*` lookup fails
+  instead of reaching npm. The unscoped names (`web`, `bff-api`,
+  `edge-proxy`, `rust-api`) are taken on npm by others or free to claim; for
+  them the guard is `scripts/check-lockfile-sync.mjs`, which fails on a
+  workspace range the local version does not satisfy and on any `yarn.lock`
+  entry named like a workspace or the root package (`web@*`,
+  `@jpfig/config@^1.0.0`).
+- **A workspace range matches the workspace's version.** `"*"` only works
+  for a plain version (`0.1.0`). A prerelease needs an explicit range that
+  contains it, such as `"web": "^1.0.0-beta.1"`, never `"*"`. The PR that
+  bumps a workspace version updates the ranges of its dependents.
+- **No lifecycle scripts, for everyone.** `.yarnrc` sets
+  `ignore-scripts true`: `yarn install` runs no `preinstall`, `install` or
+  `postinstall` of any package (dependencies, workspaces and the root) and no
+  implicit `node-gyp rebuild`, on your machine as in CI and the deploys.
+  `yarn run` and `yarn <script>` are not affected. This only stops code from
+  running at install time: a dependency's code still runs when you build or
+  test, and a `bin` it ships runs when called.
+
+Packages in `yarn.lock` that declare install scripts today, and why nothing
+needs them:
+
+| Package | Script | Without it |
+|---|---|---|
+| `esbuild` (vite, wrangler) | `postinstall: node install.js` | The native binary comes from the optional dependency `@esbuild/<platform>`; the script only checks it and replaces the JS launcher with the binary. |
+| `workerd` (wrangler) | `postinstall: node install.js` | Same, with `@cloudflare/workerd-<platform>`. |
+| `@parcel/watcher` (sass) | `install: node scripts/build-from-source.js` | Builds only with `npm_config_build_from_source=true`; the prebuilt `@parcel/watcher-<platform>` is used. |
+
+The Playwright packages declare no install script; browsers are downloaded
+by an explicit `playwright install`, never by `yarn install`. If a new
+dependency really needs its script, run that one step explicitly and write it
+here (for example `node node_modules/esbuild/install.js`); do not turn
+`ignore-scripts` off.
+
+Installing locally:
+
+```bash
+yarn install:all   # node scripts/check-lockfile-sync.mjs, then yarn install
+```
+
+yarn 1 does not run the root `preinstall` either when `ignore-scripts` is on,
+so the guard cannot hook into a bare `yarn install`. Use `yarn install:all`,
+or run `node scripts/check-lockfile-sync.mjs` before `yarn install`, and
+again before committing a `yarn.lock` that changed.
+
+Adding a workspace:
+
+1. Name it `@jpfig/<name>`, so `.npmrc` covers it. An unscoped name needs a
+   reason in the PR.
+2. Give it `"private": true` and a version. If no glob in the root
+   `workspaces` covers its folder, add the folder there.
+3. Dependents ask for it with a range its version satisfies (see above).
+4. Run `yarn install:all`. `yarn -s workspaces info` lists it with an empty
+   `mismatchedWorkspaceDependencies`, and the `yarn.lock` diff has no entry
+   with its name.
+5. Add its scope to the "Scopes" table above.
+
 ## Dependency updates (Dependabot)
 
 Configuration: `.github/dependabot.yml`. Every Monday Dependabot opens pull

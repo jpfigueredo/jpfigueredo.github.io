@@ -94,6 +94,9 @@ jpfigueredo.github.io/
   - the deploys that install Node dependencies (GitHub Pages, the edge-proxy
     Worker, the BFF build on Render) use `--frozen-lockfile`, so they never
     resolve anything that is not in `yarn.lock`.
+- Locally, `.yarnrc` turns lifecycle scripts off for every install, and
+  `.npmrc` keeps `@jpfig/*` names from resolving outside the repository. See
+  CONTRIBUTING.md, "Workspaces and the registry".
 
 ### Development
 ```bash
@@ -101,8 +104,8 @@ jpfigueredo.github.io/
 git clone https://github.com/jpfigueredo/jpfigueredo.github.io.git
 cd jpfigueredo.github.io
 
-# Install dependencies
-yarn install
+# Install dependencies (checks yarn.lock first; no lifecycle scripts)
+yarn install:all
 
 # Start every dev server (turbo, in parallel)
 yarn start:dev
