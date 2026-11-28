@@ -19,7 +19,7 @@
     "install:all": "yarn install",
     "build": "turbo run build",
     "compose:pages": "bash scripts/compose-pages.sh",
-    "serve:pages": "npx serve -s .pages -l 3000",
+    "serve:pages": "yarn workspace web vite preview --outDir ../.pages --port 3000 --strictPort",
     "start:dev": "turbo run dev --parallel",
     "start:fast": "yarn build && yarn compose:pages && yarn serve:pages",
     "start:fresh": "yarn kill && yarn clean && yarn install:all && yarn start:fast",
