@@ -3,7 +3,8 @@
 #                a minimum age (7 days) for every new lockfile entry,
 #                a guard against copies of the Ohara seed or schema,
 #                typecheck, tests (incl. seed-vs-schema validation), a guard
-#                against an empty or skipped test suite, lint and build.
+#                against an empty or skipped test suite, lint and build, and a
+#                check that the web build embeds the apps from its own origin.
 #   rust-checks: cargo fmt, clippy and tests for services/rust-api (clippy
 #                and tests --locked to Cargo.lock), a guard against an empty
 #                or skipped Rust test suite, and a docker build + smoke run of
@@ -603,6 +604,25 @@ jobs:
             *) echo "::error title=react-router build guard::grep failed (exit $rc)."
                exit 2 ;;
           esac
+
+      - name: Guard the iframe src in the web build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # The site's iframes must embed the apps from the site's own origin
+        # (same-origin path from packages/config). A build that picked the
+        # dev mode (localhost) or an absolute production URL passes the tests
+        # and the build, so this reads the built bundle. Exit 0 counts only
+        # with exactly one "Result: PASS" line.
+        run: |
+          out="$RUNNER_TEMP/iframe-src-guard.log"
+          rc=0
+          node scripts/check-iframe-src-bundle.mjs web/dist > "$out" 2>&1 || rc=$?
+          cat "$out"
+          [ "$rc" -eq 0 ] || exit "$rc"
+          passes="$(awk '$0 == "Result: PASS" { n++ } END { print n + 0 }' "$out")"
+          if [ "$passes" -ne 1 ]; then
+            echo "::error title=iframe src bundle guard::exit 0 with $passes \"Result: PASS\" lines (exactly 1 expected). Not a pass."
+            exit 2
+          fi
 
   rust-checks:
     name: rust-checks
