@@ -17,7 +17,7 @@
   "scripts": {
     "kill": "bash -c 'turbo kill || true'",
     "clean": "bash -c 'turbo kill || true; rm -rf .pages web/dist apps/*/dist apps/*/*/dist services/*/.turbo services/*/.pages; rm -rf .turbo 2>/dev/null || true; rm -rf node_modules 2>/dev/null || true'",
-    "install:all": "yarn install",
+    "install:all": "node scripts/check-lockfile-sync.mjs && yarn install",
     "build": "turbo run build",
     "compose:pages": "bash scripts/compose-pages.sh",
     "serve:pages": "yarn workspace web vite preview --outDir ../.pages --port 3000 --strictPort",
