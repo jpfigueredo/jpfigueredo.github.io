@@ -6,6 +6,9 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   base: './',
+  // Fixed port: the site's iframe points here in `yarn start:dev`
+  // (apps.ohara.devUrl in packages/config).
+  server: { port: 5174, strictPort: true },
   test: {
     environment: 'jsdom',
     globals: true,
