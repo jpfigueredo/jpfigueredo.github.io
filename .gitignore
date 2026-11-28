@@ -8,6 +8,10 @@ dist/
 .netlify/
 .turbo/
 .pages/
+# e2e: bddgen output and Playwright reports
+e2e/.features-gen/
+e2e/report/
+e2e/test-results/
 # wrangler 4 local state (wrangler dev keeps sqlite files in .wrangler/state/)
 .wrangler/
 yarn-error.log
