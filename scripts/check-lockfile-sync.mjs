@@ -7,7 +7,8 @@
 //   - a workspace depends on a sibling workspace with a range the sibling's
 //     version does not satisfy (yarn would fetch that name from the registry);
 //   - yarn.lock has an entry named like a workspace or like the root package
-//     (e.g. `web@*` or `@jpfig/config@^1.0.0`): yarn already resolved that
+//     (e.g. `web@*` or `@jpfig/config@^1.0.0`), or an alias of or to one
+//     (`web@npm:x@1`, `foo@npm:web@^0.0.2`): yarn already resolved that
 //     name from the registry instead of linking the local package, so the
 //     install uses whatever someone published under that name;
 //   - the root package.json has `resolutions` (they override yarn.lock at
@@ -134,18 +135,26 @@ const manifests = [
 // the range; otherwise it lists it as mismatched and fetches it from the registry.
 const workspaceNames = new Set(Object.keys(workspaces));
 
-// The package name of a yarn.lock pattern: `name@range`, `@scope/name@range`,
-// or an alias `name@npm:other@range` (the alias name is what gets installed).
-function patternName(pattern) {
+// The package names in a yarn.lock pattern: `name@range` and
+// `@scope/name@range` give one; an alias `name@npm:target@range` gives both
+// the alias name (where it is installed) and the target (what is fetched).
+function patternNames(pattern) {
   const at = pattern.indexOf('@', pattern.startsWith('@') ? 1 : 0);
-  return at === -1 ? pattern : pattern.slice(0, at);
+  if (at === -1) return [pattern];
+  const range = pattern.slice(at + 1);
+  const names = [pattern.slice(0, at)];
+  if (range.startsWith('npm:')) names.push(...patternNames(range.slice('npm:'.length)).slice(0, 1));
+  return names;
 }
 
 const problems = [];
 const localNames = new Set([...workspaceNames, rootPkg.name].filter(Boolean));
-const registryCopies = [...lock.keys()].filter((pattern) => localNames.has(patternName(pattern)));
-for (const pattern of registryCopies) {
-  problems.push(`yarn.lock: ${pattern} (version ${lock.get(pattern)}) is a registry copy of the local package ${patternName(pattern)}`);
+const registryCopies = [];
+for (const pattern of lock.keys()) {
+  const local = [...new Set(patternNames(pattern))].filter((name) => localNames.has(name));
+  if (local.length === 0) continue;
+  registryCopies.push(pattern);
+  problems.push(`yarn.lock: ${pattern} (version ${lock.get(pattern)}) is a registry copy of the local package ${local.join(', ')}`);
 }
 for (const { dir, pkg, mismatched } of manifests) {
   for (const name of mismatched) {

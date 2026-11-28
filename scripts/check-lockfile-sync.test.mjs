@@ -21,9 +21,16 @@ after(() => {
   for (const d of temps) rmSync(d, { recursive: true, force: true });
 });
 
+// yarn 1's lockfile writer quotes a key that starts with anything but a
+// letter, starts with true/false, or contains `:`, whitespace, `\`, `"`, `,`,
+// `[` or `]` (so `web@*` stays bare, `"@demo/config@^1.0.0"` and
+// `"foo@npm:web@^0.0.2"` are quoted). `quote` forces the other form.
+const yarnKey = (p) =>
+  /^(true|false)/.test(p) || /[:\s\\",[\]]/.test(p) || /^[0-9]/.test(p) || !/^[a-zA-Z]/.test(p) ? `"${p}"` : p;
+
 // One lock entry in yarn 1 format.
-const entry = (patterns, version) =>
-  `${patterns.map((p) => (/^[\w.-]+@[\w.^~-]+$/.test(p) ? p : `"${p}"`)).join(', ')}:\n` +
+const entry = (patterns, version, { quote } = {}) =>
+  `${patterns.map((p) => (quote === undefined ? yarnKey(p) : quote ? `"${p}"` : p)).join(', ')}:\n` +
   `  version "${version}"\n` +
   `  resolved "https://registry.yarnpkg.com/x/-/x-${version}.tgz#0000000000000000000000000000000000000000"\n` +
   `  integrity sha512-AAAA\n`;
@@ -66,11 +73,34 @@ describe('registry copies of local packages in yarn.lock', () => {
     assert.match(r.out, /in sync with 3 package\.json files/);
   });
 
-  it('fails on an unscoped workspace name (web@* resolved to the registry)', () => {
-    const r = check(workspace({ lockEntries: [entry(['web@*'], '0.0.2')] }));
+  it('fails on an unscoped workspace name, as yarn writes it (bare web@*)', () => {
+    // The entry yarn 1 wrote when "web": "*" did not match 1.0.0-beta.1.
+    const lockEntry = entry(['web@*'], '0.0.2');
+    assert.match(lockEntry, /^web@\*:\n/);
+    const r = check(workspace({ lockEntries: [lockEntry] }));
     assert.equal(r.code, 1);
     assert.match(r.err, /yarn\.lock: web@\* \(version 0\.0\.2\) is a registry copy of the local package web/);
     assert.match(r.err, /never "\*"/);
+  });
+
+  it('fails on the same entry with a quoted key', () => {
+    const r = check(workspace({ lockEntries: [entry(['web@*'], '0.0.2', { quote: true })] }));
+    assert.equal(r.code, 1);
+    assert.match(r.err, /yarn\.lock: web@\* \(version 0\.0\.2\) is a registry copy of the local package web/);
+  });
+
+  it('fails on an alias whose target is a workspace', () => {
+    const r = check(
+      workspace({ webDeps: { foo: 'npm:web@^0.0.2' }, lockEntries: [entry(['foo@npm:web@^0.0.2'], '0.0.2')] }),
+    );
+    assert.equal(r.code, 1);
+    assert.match(r.err, /yarn\.lock: foo@npm:web@\^0\.0\.2 \(version 0\.0\.2\) is a registry copy of the local package web/);
+  });
+
+  it('fails on an alias whose target is a scoped workspace', () => {
+    const r = check(workspace({ lockEntries: [entry(['foo@npm:@demo/config@^1.0.0'], '1.0.0')] }));
+    assert.equal(r.code, 1);
+    assert.match(r.err, /local package @demo\/config/);
   });
 
   it('fails on a scoped workspace name', () => {
