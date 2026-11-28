@@ -535,8 +535,9 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # `turbo run test` exits 0 when no package has a test script, and
         # vitest and `node --test` exit 0 when tests are skipped. This fails if
-        # an expected test task disappears, or if the ohara-front or edge-proxy
-        # suite drops below its minimum test count or has skipped/todo tests.
+        # an expected test task disappears, or if the ohara-front, config or
+        # edge-proxy suite drops below its minimum test count or has
+        # skipped/todo tests.
         # Expected numbers and how to update them: scripts/check-test-suite.mjs.
         # Keep the --filter equal to the Test step's.
         run: |
@@ -544,8 +545,11 @@ jobs:
           yarn -s workspace @jpfig/ohara-front vitest run \
             --reporter=json --outputFile="$RUNNER_TEMP/ohara-front-vitest.json" > /dev/null
           node --test --test-timeout=60000 --test-reporter=tap services/edge-proxy/test/*.test.mjs > "$RUNNER_TEMP/edge-proxy-tests.tap"
+          yarn -s workspace @jpfig/config vitest run \
+            --reporter=json --outputFile="$RUNNER_TEMP/config-vitest.json" > /dev/null
           node scripts/check-test-suite.mjs "$RUNNER_TEMP/turbo-test-dry.json" \
-            "$RUNNER_TEMP/ohara-front-vitest.json" "$RUNNER_TEMP/edge-proxy-tests.tap"
+            "$RUNNER_TEMP/ohara-front-vitest.json" "$RUNNER_TEMP/edge-proxy-tests.tap" \
+            "$RUNNER_TEMP/config-vitest.json"
 
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
