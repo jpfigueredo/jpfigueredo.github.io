@@ -16,6 +16,10 @@
     "test": {
       "dependsOn": ["^build"]
     },
+    "e2e": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
     "@jpfig/config#test": {
       "dependsOn": ["^build"],
       "inputs": [

@@ -11,7 +11,8 @@
     "apps/*",
     "apps/*/*",
     "packages/*",
-    "services/*"
+    "services/*",
+    "e2e"
   ],
   "scripts": {
     "kill": "bash -c 'turbo kill || true'",

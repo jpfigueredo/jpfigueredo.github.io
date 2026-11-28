@@ -1,0 +1,24 @@
+{
+  "name": "@jpfig/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "(cd .. && bash scripts/compose-pages.sh) && bddgen && playwright test",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@jpfig/kafka-viz": "*",
+    "@jpfig/ohara-front": "*",
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.2",
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "playwright-bdd": "9.2.1",
+    "typescript": "^5.4.0",
+    "typescript-eslint": "^8.73.0",
+    "web": "^1.0.0-beta.1"
+  }
+}
