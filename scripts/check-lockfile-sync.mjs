@@ -6,6 +6,10 @@
 //     entry in yarn.lock;
 //   - a workspace depends on a sibling workspace with a range the sibling's
 //     version does not satisfy (yarn would fetch that name from the registry);
+//   - yarn.lock has an entry named like a workspace or like the root package
+//     (e.g. `web@*` or `@jpfig/config@^1.0.0`): yarn already resolved that
+//     name from the registry instead of linking the local package, so the
+//     install uses whatever someone published under that name;
 //   - the root package.json has `resolutions` (they override yarn.lock at
 //     install time, even with --frozen-lockfile).
 //
@@ -130,7 +134,19 @@ const manifests = [
 // the range; otherwise it lists it as mismatched and fetches it from the registry.
 const workspaceNames = new Set(Object.keys(workspaces));
 
+// The package name of a yarn.lock pattern: `name@range`, `@scope/name@range`,
+// or an alias `name@npm:other@range` (the alias name is what gets installed).
+function patternName(pattern) {
+  const at = pattern.indexOf('@', pattern.startsWith('@') ? 1 : 0);
+  return at === -1 ? pattern : pattern.slice(0, at);
+}
+
 const problems = [];
+const localNames = new Set([...workspaceNames, rootPkg.name].filter(Boolean));
+const registryCopies = [...lock.keys()].filter((pattern) => localNames.has(patternName(pattern)));
+for (const pattern of registryCopies) {
+  problems.push(`yarn.lock: ${pattern} (version ${lock.get(pattern)}) is a registry copy of the local package ${patternName(pattern)}`);
+}
 for (const { dir, pkg, mismatched } of manifests) {
   for (const name of mismatched) {
     problems.push(`${dir}: workspace dependency ${name} does not match the local workspace version (yarn would fetch it from the registry)`);
@@ -143,7 +159,15 @@ for (const { dir, pkg, mismatched } of manifests) {
   }
 }
 if (problems.length > 0) {
-  fail(['yarn.lock is out of sync with package.json:', ...problems.map((p) => `  ${p}`), 'Run `yarn install` and commit yarn.lock.']);
+  const hint =
+    registryCopies.length > 0
+      ? [
+          'A local package name must never resolve from the registry. Make every range that asks for it',
+          'match its version (a prerelease needs an explicit range such as ^1.0.0-beta.1, never "*"),',
+          'then run `yarn install` and check that the entry is gone from yarn.lock.',
+        ]
+      : ['Run `yarn install` and commit yarn.lock.'];
+  fail(['yarn.lock is out of sync with package.json:', ...problems.map((p) => `  ${p}`), ...hint]);
 }
 console.log(`yarn.lock in sync with ${manifests.length} package.json files.`);
 
