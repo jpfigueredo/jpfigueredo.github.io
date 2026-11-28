@@ -22,7 +22,26 @@ async function devServerConfig(dir: string) {
     'silent',
   );
   if (!loaded) throw new Error(`no vite config in ${dir}`);
-  return loaded.config;
+  const pkg = (await import(/* @vite-ignore */ repoFile(`${dir}/package.json`))) as {
+    default: { scripts?: Record<string, string> };
+  };
+  return { ...loaded.config, devScript: pkg.default.scripts?.dev ?? '' };
+}
+
+// The `dev` script runs vite with the config above. A CLI flag would win over
+// it, so the script may only repeat the pinned port, never another one, and
+// may not load another config file or override the base.
+function devScriptProblems(script: string, port: number | undefined): string[] {
+  const args = script.trim().split(/\s+/);
+  const problems: string[] = [];
+  if (args[0] !== 'vite') problems.push(`does not start with "vite": ${script}`);
+  args.forEach((arg, i) => {
+    const [flag, inline] = arg.split('=', 2);
+    const value = inline ?? args[i + 1];
+    if (flag === '--port' && Number(value) !== port) problems.push(`sets --port ${value}, config pins ${port}`);
+    if (['--config', '-c', '--base'].includes(flag)) problems.push(`overrides the vite config with ${flag}`);
+  });
+  return problems;
 }
 
 describe('iframeSrc in a build', () => {
@@ -66,10 +85,11 @@ describe('iframeSrc in vite dev', () => {
 
   it("uses the port each app's vite dev server is pinned to", async () => {
     for (const key of appKeys) {
-      const { server, base } = await devServerConfig(appDirs[key]);
+      const { server, base, devScript } = await devServerConfig(appDirs[key]);
       const devUrl = new URL(apps[key].devUrl);
       expect(server?.strictPort, `${appDirs[key]}: server.strictPort`).toBe(true);
       expect(server?.port, `${appDirs[key]}: server.port`).toBe(Number(devUrl.port));
+      expect(devScriptProblems(devScript, server?.port), `${appDirs[key]}: dev script`).toEqual([]);
       // vite dev serves the app under its `base`; a relative base ('./') is served at '/'.
       const devBase = base && base.startsWith('/') ? base : '/';
       expect(devUrl.pathname, `${appDirs[key]}: dev path`).toBe(devBase);
@@ -77,8 +97,9 @@ describe('iframeSrc in vite dev', () => {
   });
 
   it("does not share a port with the site's dev server", async () => {
-    const web = (await devServerConfig('web')).server;
+    const { server: web, devScript } = await devServerConfig('web');
     expect(web?.strictPort).toBe(true);
+    expect(devScriptProblems(devScript, web?.port), 'web: dev script').toEqual([]);
     const ports = [web?.port, ...appKeys.map((key) => Number(new URL(apps[key].devUrl).port))];
     expect(new Set(ports).size).toBe(ports.length);
   });

@@ -21,8 +21,11 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/web/vite.config.ts",
+        "$TURBO_ROOT$/web/package.json",
         "$TURBO_ROOT$/apps/ohara/front/vite.config.ts",
-        "$TURBO_ROOT$/apps/kafka-viz/vite.config.ts"
+        "$TURBO_ROOT$/apps/ohara/front/package.json",
+        "$TURBO_ROOT$/apps/kafka-viz/vite.config.ts",
+        "$TURBO_ROOT$/apps/kafka-viz/package.json"
       ]
     }
   }
