@@ -4,7 +4,7 @@ import { createBrowserRouter, Link, Navigate, useLocation } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { useTranslation } from 'react-i18next';
 import { PageContainer, NeonText } from '@jpfig/ui';
-import { apps as configApps } from '@jpfig/config';
+import { apps as configApps, iframeSrc } from '@jpfig/config';
 import { StarfieldSVG } from './components/StarfieldSVG';
 import { LanguageSelector } from './components/LanguageSelector';
 import './index.css';
@@ -262,10 +262,15 @@ const Footer: React.FC = () => {
   );
 };
 
+// Same-origin path in a build; the app's own dev server in `vite dev`.
+const iframeMode = import.meta.env.DEV ? 'dev' : 'build';
+const OHARA_SRC = iframeSrc(configApps.ohara, iframeMode);
+const KAFKA_VIZ_SRC = iframeSrc(configApps.kafkaViz, iframeMode);
+
 // Enhanced Homepage Component
 const PROJECTS = [
-  { key: 'ohara', to: '/projects/ohara', accent: '#2563EB', icon: '🌳', stack: ['React', 'TypeScript', 'DAG', 'Vitest'], src: configApps.ohara.iframeSrcProd },
-  { key: 'kafkaViz', to: '/projects/kafka-viz', accent: '#F97316', icon: '📡', stack: ['React', 'TypeScript', 'Canvas'], src: configApps.kafkaViz.iframeSrcProd },
+  { key: 'ohara', to: '/projects/ohara', accent: '#2563EB', icon: '🌳', stack: ['React', 'TypeScript', 'DAG', 'Vitest'], src: OHARA_SRC },
+  { key: 'kafkaViz', to: '/projects/kafka-viz', accent: '#F97316', icon: '📡', stack: ['React', 'TypeScript', 'Canvas'], src: KAFKA_VIZ_SRC },
 ] as const;
 
 const STACK = ['Java', 'Kotlin', 'Spring', 'Kafka', 'Go', 'React', 'TypeScript', 'Kubernetes', 'AWS'];
@@ -555,7 +560,7 @@ const OharaPage = () => {
         </div>
 
         <IframeViewport
-          src={configApps.ohara.iframeSrcProd}
+          src={OHARA_SRC}
           title="Ohara – Trilhas de Leitura"
         />
       </div>
@@ -574,7 +579,7 @@ const KafkaVizPage = () => {
           </h1>
           <p className="text-slate-400 text-sm sm:text-base">{t('kafkaViz.description')}</p>
         </div>
-        <IframeViewport src={configApps.kafkaViz.iframeSrcProd} title="Kafka Viz" />
+        <IframeViewport src={KAFKA_VIZ_SRC} title="Kafka Viz" />
       </div>
     </MainLayout>
   );

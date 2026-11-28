@@ -10,23 +10,16 @@ export interface EmbeddedApp {
   readonly devUrl: string;
 }
 
-// Kept until the site switches to iframeSrc().
-interface EmbeddedAppWithProdSrc extends EmbeddedApp {
-  readonly iframeSrcProd: string;
-}
-
 export const apps = {
   ohara: {
     basePath: '/apps/ohara/front/',
     devUrl: 'http://localhost:5174/',
-    iframeSrcProd: 'https://jpfigueredo.github.io/apps/ohara/front/index.html',
   },
   kafkaViz: {
     basePath: '/apps/kafka-viz/',
     devUrl: 'http://localhost:5175/apps/kafka-viz/',
-    iframeSrcProd: 'https://jpfigueredo.github.io/apps/kafka-viz/index.html',
   },
-} as const satisfies Record<string, EmbeddedAppWithProdSrc>;
+} as const satisfies Record<string, EmbeddedApp>;
 
 export type IframeMode = 'build' | 'dev';
 
