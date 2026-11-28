@@ -55,9 +55,9 @@ updates:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
     labels: []
-    # A dependency goes to the first group it matches, so `three` and
-    # `wrangler` come first: three (a dependency) and @types/three (a
-    # devDependency) must move together.
+    # A dependency goes to the first group it matches, so `three`,
+    # `wrangler` and `playwright` come first: three (a dependency) and
+    # @types/three (a devDependency) must move together.
     groups:
       three:
         applies-to: version-updates
@@ -72,6 +72,17 @@ updates:
         applies-to: version-updates
         patterns:
           - "wrangler"
+      # The Playwright packages move together: playwright-bdd generates
+      # tests for @playwright/test, and playwright-core decides which browser
+      # build the end-to-end suite runs. `yarn why playwright-core` must
+      # still show one version after the update.
+      playwright:
+        applies-to: version-updates
+        patterns:
+          - "@playwright/*"
+          - "playwright"
+          - "playwright-core"
+          - "playwright-bdd"
       npm-development:
         applies-to: version-updates
         dependency-type: "development"
