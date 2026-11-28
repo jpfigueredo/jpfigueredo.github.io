@@ -19,6 +19,9 @@ const reactRouterProd = path.join(
 
 export default defineConfig(({ command }) => ({
   base: '/',
+  // Fixed port, so `yarn start:dev` (all dev servers in parallel) cannot take
+  // the ports the embedded apps are pinned to (packages/config, apps.*.devUrl).
+  server: { port: 5173, strictPort: true },
   plugins: [mdx(), react()],
   resolve: {
     alias:

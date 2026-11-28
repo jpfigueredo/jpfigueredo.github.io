@@ -116,7 +116,7 @@ yarn start:fast
 yarn start:dev      # Dev servers for all packages (turbo run dev --parallel)
 yarn build          # Build all packages (turbo run build)
 yarn compose:pages  # Assemble .pages/ from web/dist and apps/**/dist
-yarn serve:pages    # Serve .pages/ on port 3000
+yarn serve:pages    # Serve .pages/ on port 3000 (vite preview, apps under /apps/)
 yarn start:fast     # build + compose:pages + serve:pages
 yarn lint           # ESLint (turbo run lint)
 yarn typecheck      # TypeScript checks (turbo run typecheck)

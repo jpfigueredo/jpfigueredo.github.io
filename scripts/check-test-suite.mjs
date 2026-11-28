@@ -10,6 +10,9 @@
 //   - the ohara-front vitest run has fewer than MIN_OHARA_FRONT_TESTS passing
 //     tests, any failed test, or more than MAX_OHARA_FRONT_SKIPPED
 //     skipped/todo tests;
+//   - the @jpfig/config vitest run has fewer than MIN_CONFIG_TESTS passing
+//     tests, any failed test, or more than MAX_CONFIG_SKIPPED skipped/todo
+//     tests;
 //   - the edge-proxy `node --test` run (TAP) has fewer than
 //     MIN_EDGE_PROXY_TESTS passing tests, any failed or cancelled test, or
 //     more than MAX_EDGE_PROXY_SKIPPED skipped/todo tests.
@@ -18,9 +21,10 @@
 // skip hides a hole exactly like a deleted test does. If a skip is really
 // needed, raise the limit in the same PR, so the reviewer sees it.
 //
-// Updating the numbers: when a PR adds tests, raise MIN_OHARA_FRONT_TESTS or
-// MIN_EDGE_PROXY_TESTS to the new "passed" count printed by this script (keep
-// it equal to the real count, so a later deletion is caught). When a PR
+// Updating the numbers: when a PR adds tests, raise MIN_OHARA_FRONT_TESTS,
+// MIN_CONFIG_TESTS or MIN_EDGE_PROXY_TESTS to the new "passed" count printed
+// by this script (keep it equal to the real count, so a later deletion is
+// caught). When a PR
 // removes tests on purpose, lower it in the same PR. When a new package gets a
 // `test` script, add it to EXPECTED_TEST_TASKS.
 //
@@ -29,26 +33,33 @@
 //   yarn -s workspace @jpfig/ohara-front vitest run \
 //     --reporter=json --outputFile="$PWD/vitest.json"
 //   node --test --test-timeout=60000 --test-reporter=tap services/edge-proxy/test/*.test.mjs > edge-proxy.tap
-//   node scripts/check-test-suite.mjs turbo-dry.json vitest.json edge-proxy.tap
+//   yarn -s workspace @jpfig/config vitest run \
+//     --reporter=json --outputFile="$PWD/config-vitest.json"
+//   node scripts/check-test-suite.mjs turbo-dry.json vitest.json edge-proxy.tap config-vitest.json
 
 import { readFileSync } from 'node:fs';
 
 // Packages that must have a real `test` task in the turbo graph.
-const EXPECTED_TEST_TASKS = ['@jpfig/ohara-front', 'edge-proxy'];
+const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy'];
 
-// @jpfig/ohara-front vitest suite (68 tests in 3 files on 2026-11-24; the
+// @jpfig/ohara-front vitest suite (69 tests in 4 files on 2026-11-28; the
 // seed copy guard moved out of schema.test.ts to scripts/check-seed-copies.mjs).
-const MIN_OHARA_FRONT_TESTS = 68;
+const MIN_OHARA_FRONT_TESTS = 69;
 const MAX_OHARA_FRONT_SKIPPED = 0;
+
+// @jpfig/config vitest suite (8 tests in 1 file on 2026-11-28: iframe src by
+// mode and the dev server ports).
+const MIN_CONFIG_TESTS = 8;
+const MAX_CONFIG_SKIPPED = 0;
 
 // edge-proxy Worker tests, services/edge-proxy/test (31 tests on 2026-11-25).
 const MIN_EDGE_PROXY_TESTS = 31;
 const MAX_EDGE_PROXY_SKIPPED = 0;
 
-const [turboDryPath, vitestReportPath, edgeProxyTapPath] = process.argv.slice(2);
-if (!turboDryPath || !vitestReportPath || !edgeProxyTapPath) {
+const [turboDryPath, vitestReportPath, edgeProxyTapPath, configVitestReportPath] = process.argv.slice(2);
+if (!turboDryPath || !vitestReportPath || !edgeProxyTapPath || !configVitestReportPath) {
   console.error(
-    'usage: node scripts/check-test-suite.mjs <turbo-dry.json> <vitest-report.json> <edge-proxy-tests.tap>',
+    'usage: node scripts/check-test-suite.mjs <turbo-dry.json> <ohara-front-vitest.json> <edge-proxy-tests.tap> <config-vitest.json>',
   );
   process.exit(2);
 }
@@ -85,31 +96,33 @@ for (const pkg of EXPECTED_TEST_TASKS) {
   }
 }
 
-// 2. ohara-front vitest report. Counted from the per-test statuses, not from
-// the summary fields: vitest 1.6 counts the tests inside a `describe.skip`
-// as passed in numPassedTests (numPendingTests stays 0).
-const report = readJson(vitestReportPath, 'vitest JSON report');
-const tests = (report.testResults ?? []).flatMap((file) => file.assertionResults ?? []);
-const passed = tests.filter((t) => t.status === 'passed');
-const failed = tests.filter((t) => t.status === 'failed');
-// Anything else (skipped, pending, todo, disabled) did not run.
-const notRun = tests.filter((t) => t.status !== 'passed' && t.status !== 'failed');
-console.log(
-  `@jpfig/ohara-front vitest: total=${tests.length} passed=${passed.length} failed=${failed.length} ` +
-    `skipped/todo=${notRun.length} (min passed ${MIN_OHARA_FRONT_TESTS}, max skipped ${MAX_OHARA_FRONT_SKIPPED})`,
-);
-if (passed.length < MIN_OHARA_FRONT_TESTS) {
-  errors.push(`@jpfig/ohara-front ran ${passed.length} passing tests, expected at least ${MIN_OHARA_FRONT_TESTS}`);
-}
-if (failed.length > 0) {
-  errors.push(`@jpfig/ohara-front has ${failed.length} failed tests`);
-}
-if (notRun.length > MAX_OHARA_FRONT_SKIPPED) {
-  const names = notRun.map((t) => `  - [${t.status}] ${t.fullName ?? t.title}`);
-  errors.push(
-    `@jpfig/ohara-front has ${notRun.length} skipped/todo tests, at most ${MAX_OHARA_FRONT_SKIPPED} allowed:\n${names.join('\n')}`,
+// 2. vitest reports (ohara-front, config). Counted from the per-test statuses,
+// not from the summary fields: vitest 1.6 counts the tests inside a
+// `describe.skip` as passed in numPassedTests (numPendingTests stays 0).
+function checkVitest(pkg, reportPath, minPassed, maxSkipped) {
+  const report = readJson(reportPath, `${pkg} vitest JSON report`);
+  const tests = (report.testResults ?? []).flatMap((file) => file.assertionResults ?? []);
+  const passed = tests.filter((t) => t.status === 'passed');
+  const failed = tests.filter((t) => t.status === 'failed');
+  // Anything else (skipped, pending, todo, disabled) did not run.
+  const notRun = tests.filter((t) => t.status !== 'passed' && t.status !== 'failed');
+  console.log(
+    `${pkg} vitest: total=${tests.length} passed=${passed.length} failed=${failed.length} ` +
+      `skipped/todo=${notRun.length} (min passed ${minPassed}, max skipped ${maxSkipped})`,
   );
+  if (passed.length < minPassed) {
+    errors.push(`${pkg} ran ${passed.length} passing tests, expected at least ${minPassed}`);
+  }
+  if (failed.length > 0) {
+    errors.push(`${pkg} has ${failed.length} failed tests`);
+  }
+  if (notRun.length > maxSkipped) {
+    const names = notRun.map((t) => `  - [${t.status}] ${t.fullName ?? t.title}`);
+    errors.push(`${pkg} has ${notRun.length} skipped/todo tests, at most ${maxSkipped} allowed:\n${names.join('\n')}`);
+  }
 }
+checkVitest('@jpfig/ohara-front', vitestReportPath, MIN_OHARA_FRONT_TESTS, MAX_OHARA_FRONT_SKIPPED);
+checkVitest('@jpfig/config', configVitestReportPath, MIN_CONFIG_TESTS, MAX_CONFIG_SKIPPED);
 
 // 3. edge-proxy `node --test` TAP report. Each summary line (`# pass N`, ...)
 // must appear exactly once at the start of a line, so a test that prints one
