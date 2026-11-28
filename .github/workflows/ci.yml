@@ -492,13 +492,40 @@ jobs:
         # so a false positive shows up here and not at deploy time.
         run: node scripts/check-lockfile-sync.mjs
 
+      - name: Lockfile check self-test
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        # Unit tests of scripts/check-lockfile-sync.mjs (throwaway yarn
+        # workspaces in a temp dir, no network; yarn 1 must be on PATH). Same
+        # rules as the gate self-tests: fails if any test fails, fewer than
+        # LOCKFILE_CHECK_MIN_TESTS pass, or any is skipped or todo. Raise the
+        # number when you add tests.
+        env:
+          LOCKFILE_CHECK_MIN_TESTS: "12"
+        run: |
+          node --test --test-reporter=tap scripts/check-lockfile-sync.test.mjs | tee "$RUNNER_TEMP/lockfile-check-tests.tap"
+          TAP="$RUNNER_TEMP/lockfile-check-tests.tap"
+          for k in pass fail skipped todo; do
+            if [ "$(grep -c "^# $k [0-9][0-9]*\$" "$TAP")" -ne 1 ]; then
+              echo "::error title=lockfile check self-test::The TAP summary line '# $k N' must appear exactly once (a test that prints it could fake the count)."
+              exit 2
+            fi
+          done
+          count() { sed -n "s/^# $1 \([0-9][0-9]*\)$/\1/p" "$TAP"; }
+          pass="$(count pass)"; fail="$(count fail)"; skipped="$(count skipped)"; todo="$(count todo)"
+          echo "lockfile check tests: pass=${pass:-none} fail=${fail:-none} skipped=${skipped:-none} todo=${todo:-none} (minimum $LOCKFILE_CHECK_MIN_TESTS)"
+          if [ -z "$pass" ] || [ "$pass" -lt "$LOCKFILE_CHECK_MIN_TESTS" ] || [ "${fail:-1}" -ne 0 ] || [ "${skipped:-1}" -ne 0 ] || [ "${todo:-1}" -ne 0 ]; then
+            echo "::error title=lockfile check self-test::Expected at least $LOCKFILE_CHECK_MIN_TESTS passing tests and none failed, skipped or todo; got pass=${pass:-none} fail=${fail:-none} skipped=${skipped:-none} todo=${todo:-none}."
+            exit 1
+          fi
+
       - name: Install dependencies (no lifecycle scripts, lockfile must not change)
         id: install
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         # --ignore-scripts skips install/postinstall of dependencies (esbuild,
-        # sharp, workerd, @parcel/watcher, nice-napi). Typecheck, tests, lint
-        # and the vite build were verified to work without them: esbuild and
-        # friends ship their native binaries as optional dependencies.
+        # workerd, @parcel/watcher; sharp, via miniflare, has none). Typecheck,
+        # tests, lint and the vite build were verified to work without them:
+        # esbuild and friends ship their native binaries as optional
+        # dependencies. .yarnrc sets the same default for local installs.
         #
         # No --frozen-lockfile here, on purpose: yarn 1 with that flag never
         # writes yarn.lock, so the diff below could not fail, and a stale
