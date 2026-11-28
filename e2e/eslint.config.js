@@ -12,5 +12,10 @@ export default defineConfig([
       ecmaVersion: 2022,
       globals: globals.node,
     },
+    rules: {
+      // Same convention as tsc's noUnusedParameters: a leading underscore marks
+      // a parameter that is intentionally unused.
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    },
   },
 ]);

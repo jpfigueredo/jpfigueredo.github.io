@@ -1,3 +1,4 @@
+import type { APIRequestContext } from '@playwright/test';
 import { createBdd, test as base } from 'playwright-bdd';
 
 // Network guard, an automatic fixture of every scenario. The suite runs
@@ -15,6 +16,41 @@ import { createBdd, test as base } from 'playwright-bdd';
 //   3. context.routeWebSocket(): WebSockets have their own interception API.
 //   4. `--host-resolver-rules` (playwright.config.ts): below all of the above,
 //      every host name but the local server resolves to "not found".
+//   5. API requests are refused: the `request` fixture, page.request and
+//      context.request send HTTP from Node, outside the browser and so
+//      outside layers 1 to 4.
+//
+// Known gaps (nothing in the fronts uses these today):
+//   - a page.route('**/*', (r) => r.continue()) in a step wins over this
+//     guard, because page routes run before context routes. Steps must not
+//     route the page to the network; a mock answers with route.fulfill().
+//   - fetch and WebSocket from a SharedWorker, and WebSocket from a dedicated
+//     Worker, do not go through route() or routeWebSocket(). Only layer 4
+//     applies to them. No front creates a worker.
+//   - Node code in a step (its own fetch, or request.newContext() imported
+//     from @playwright/test) is outside every layer. Steps drive the page.
+
+const API_REQUEST_ERROR =
+  'Network guard: use the page; API requests (request, page.request, context.request) run in Node and bypass the network guard.';
+
+// The APIRequestContext methods that send a request. dispose(), tracing and
+// storageState() stay usable: Playwright calls them when it closes the
+// context and records a trace.
+const API_REQUEST_METHODS = new Set(['fetch', 'get', 'head', 'post', 'put', 'patch', 'delete']);
+
+function refuseApiRequests(api: APIRequestContext): APIRequestContext {
+  return new Proxy(api, {
+    get(target, property) {
+      if (typeof property === 'string' && API_REQUEST_METHODS.has(property)) {
+        return async () => {
+          throw new Error(API_REQUEST_ERROR);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
 
 function originOf(url: string): string | null {
   try {
@@ -25,6 +61,11 @@ function originOf(url: string): string | null {
 }
 
 export const test = base.extend<{ networkGuard: void }>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern
+  request: async ({}, _use) => {
+    throw new Error(API_REQUEST_ERROR);
+  },
+
   networkGuard: [
     async ({ context, baseURL }, use) => {
       if (!baseURL) throw new Error('Network guard: baseURL is not set in playwright.config.ts.');
@@ -32,10 +73,18 @@ export const test = base.extend<{ networkGuard: void }>({
       const allowedWebSocketOrigin = allowedOrigin.replace(/^http/, 'ws');
       const blocked: string[] = [];
 
+      // A page copies context.request when it is created; popups included.
+      context.request = refuseApiRequests(context.request);
+      for (const page of context.pages()) page.request = context.request;
+      context.on('page', (page) => {
+        page.request = context.request;
+      });
+
       await context.route('**/*', (route) => {
         const request = route.request();
-        // Exact comparison: a prefix test would let
-        // http://127.0.0.1:4173.example.com through.
+        // Exact comparison. A prefix test would let through
+        // http://127.0.0.1:41730/ and http://127.0.0.1:4173@evil.example/
+        // (whose origin is http://evil.example).
         if (originOf(request.url()) === allowedOrigin) return route.fallback();
         blocked.push(`${request.method()} ${request.url()}`);
         return route.abort('blockedbyclient');
