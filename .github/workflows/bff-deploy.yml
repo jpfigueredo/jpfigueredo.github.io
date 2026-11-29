@@ -10,6 +10,9 @@ on:
       - 'yarn.lock'
       - 'package.json'
       - '.nvmrc'
+      # Where packages come from and whether installing them runs code.
+      - '.npmrc'
+      - '.yarnrc'
       - 'scripts/check-lockfile-sync.mjs'
   workflow_dispatch: {}
 

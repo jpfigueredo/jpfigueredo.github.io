@@ -22,3 +22,9 @@
 /e2e/browsers.sha256        @jpfigueredo
 /e2e/quarantine.json        @jpfigueredo
 /e2e/package.json           @jpfigueredo
+# What decides where packages come from and whether installing them runs
+# code: the closed registry for @jpfig/* (.npmrc) and the yarn settings
+# (.yarnrc: no lifecycle scripts; yarn 1 also runs the file a `yarn-path`
+# there names on every yarn command, CI included).
+/.npmrc     @jpfigueredo
+/.yarnrc    @jpfigueredo
