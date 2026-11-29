@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "e2e": "(cd .. && bash scripts/compose-pages.sh) && bddgen && playwright test",
+    "e2e": "bash ../scripts/e2e-exec.sh",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
