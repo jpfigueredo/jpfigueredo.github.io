@@ -1,0 +1,32 @@
+# SHA-256 of the browser zips the end-to-end suite installs, checked by
+# scripts/e2e-exec.sh before anything is extracted. The installer
+# (`playwright install`) checks only the HTTP status and the size, so this
+# file, not yarn.lock, decides which bytes become the browser. See
+# CONTRIBUTING.md, "Playwright upgrades".
+#
+# Format (scripts/check-browser-pin.mjs reads it; anything else fails):
+#   playwright-core <version>    the one playwright-core this pin is for
+#   <sha256>  <path>             one line per zip, the path the installer
+#                                asks its download host for
+# The paths must be exactly the ones playwright-core's browsers.json gives
+# for linux x64: the headless shell and ffmpeg.
+#
+# chrome-headless-shell 159.0.8154.6 (revision 1255), checked 2026-11-28.
+# Downloaded from both origins; both zips had this SHA-256 (131851262 bytes):
+#   https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+#   https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+# The second URL is the one the Chrome for Testing version endpoint lists
+# (https://googlechromelabs.github.io/chrome-for-testing/159.0.8154.6.json).
+# On that day the first URL answered with a 307 redirect to the second, so
+# the two downloads were the same object of Google's bucket (same ETag and
+# generation), not two independent copies.
+#
+# ffmpeg revision 1013, checked 2026-11-28 (2302701 bytes). Trust on first
+# use: there is no second publisher. The three Playwright mirrors are all
+# Microsoft's; two were compared and agreed:
+#   https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip
+#     (307 to playwright.download.prss.microsoft.com, same path)
+#   https://cdn.playwright.dev/builds/ffmpeg/1013/ffmpeg-linux.zip
+playwright-core 1.65.1
+77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458  builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679  builds/ffmpeg/1013/ffmpeg-linux.zip
