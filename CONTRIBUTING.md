@@ -292,8 +292,12 @@ shell version and the ffmpeg revision. The installer checks only the HTTP
 status and the size of what it downloads, so `e2e/browsers.sha256` pins the
 SHA-256 of both zips, and `scripts/e2e-exec.sh` (the `e2e` script, locally
 and in CI) checks them before anything is extracted, then serves the checked
-zips to the installer from `127.0.0.1`. Browsers go to `e2e/.browsers/`
-(git-ignored), never to `~/.cache/ms-playwright`.
+zips to the installer from `127.0.0.1`. For the headless shell it also
+checks that the SLSA provenance published next to the zip names the pinned
+SHA-256. Browsers go to `e2e/.browsers/` (git-ignored), never to
+`~/.cache/ms-playwright`; a stamp there skips the download while the
+installed files are unchanged (it catches accidental drift, not someone who
+can write to that directory).
 
 A PR that updates Playwright (Dependabot's `playwright` group, or by hand)
 changes `yarn.lock` but not the pin, so it fails on purpose: the "Browser pin
@@ -314,29 +318,71 @@ check. The same PR must update the pin:
        console.log(d.downloads["chrome-headless-shell"].find((x) => x.platform === "linux64").url)'
    ```
 
-3. Download the headless shell zip from both origins into a new, empty
-   directory, without extracting or running anything, and compare:
+3. Pin the headless shell as its publisher serves it. What the pin proves:
+   these are the bytes Google's Chrome for Testing bucket served, over TLS,
+   on that day, and a code owner reviewed the change. The Playwright CDN URL
+   is not a second witness: on 2026-11-28 it was a 307 redirect to the same
+   bucket object. Into a new, empty directory, without extracting or running
+   anything:
 
    ```bash
-   dir="$(mktemp -d)"; mkdir "$dir/playwright" "$dir/cft"
-   curl -fsSL --proto '=https' --proto-redir '=https' -o "$dir/playwright/shell.zip" \
-     "https://cdn.playwright.dev/builds/cft/$v/linux64/chrome-headless-shell-linux64.zip"
-   curl -fsSL --proto '=https' -o "$dir/cft/shell.zip" \
-     "https://storage.googleapis.com/chrome-for-testing-public/$v/linux64/chrome-headless-shell-linux64.zip"
-   sha256sum "$dir"/*/shell.zip
+   dir="$(mktemp -d)"
+   bucket="https://storage.googleapis.com/chrome-for-testing-public/$v/linux64/chrome-headless-shell-linux64.zip"
+   # The zip and its SLSA provenance, from the bucket.
+   curl -fsS --proto '=https' -D "$dir/zip.headers" -o "$dir/shell.zip" "$bucket"
+   curl -fsS --proto '=https' -D "$dir/prov.headers" -o "$dir/shell.zip.intoto.jsonl" "$bucket.intoto.jsonl"
+   node scripts/e2e-verify.mjs sha256 "$dir/shell.zip"
+   sha256sum "$dir/shell.zip.intoto.jsonl"
+   grep -i -E '^(etag|x-goog-generation|content-length|last-modified):' "$dir"/*.headers
+   # The provenance must name that SHA-256 as its one subject, signed with
+   # the same key id and built by the same builder as the current
+   # "provenance" line of e2e/browsers.sha256 (a different one is a finding:
+   # stop and ask).
+   node scripts/e2e-verify.mjs provenance "$dir/shell.zip.intoto.jsonl" "<sha256 printed above>" \
+     "<builder from the provenance line>" "<keyid from the provenance line>"
+   # The Playwright URL must redirect to the same object (same generation).
+   curl -sSI --proto '=https' "https://cdn.playwright.dev/builds/cft/$v/linux64/chrome-headless-shell-linux64.zip" \
+     | grep -i -E '^(HTTP|location):'
+   curl -sSI --proto '=https' "$bucket" | grep -i -E '^(etag|x-goog-generation):'
    ```
 
-   The two hashes must be equal. If they differ, stop: do not pin either,
-   and open an issue (the fallback is a container image by digest, which is a
-   decision of its own). Note that on 2026-11-28 the Playwright URL
-   redirected to the bucket URL (`curl -sI` shows the `location`), so the two
-   downloads were the same object; check whether that is still the case and
-   say so in the comment of `e2e/browsers.sha256`.
-4. Download the ffmpeg zip from two of the Playwright mirrors listed in the
-   error (they are all Microsoft's, so this is trust on first use, not a
-   second publisher) and check that the hashes agree.
+   If the provenance does not name the zip's SHA-256, or the Playwright URL
+   serves a different object (another ETag or generation, or a 200 of its
+   own with other bytes), stop: do not pin, and open an issue (the fallback
+   is a container image by digest, a decision of its own). The provenance's
+   DSSE signature cannot be verified: it names a Google Cloud KMS key whose
+   public key is not published outside the bucket. So the provenance is the
+   publisher's claim, not a second proof; record what it says.
+
+   Another observer, when there is one: nixpkgs pins the NAR hash of the
+   same build in `pkgs/development/web/playwright/chromium-headless-shell.nix`
+   (`x86_64-linux`). If nixpkgs has this version, compare it with the
+   installed tree after step 6 (as for ffmpeg below,
+   `node scripts/e2e-verify.mjs nar e2e/.browsers/chromium_headless_shell-<revision> INSTALLATION_COMPLETE DEPENDENCIES_VALIDATED`).
+   If it does not, say so in `e2e/browsers.sha256`; the first run of the
+   end-to-end job on a GitHub-hosted runner is then the second observer.
+4. ffmpeg has one publisher (the three Playwright mirrors are all
+   Microsoft's). Download it from two mirrors listed in the error and check
+   that the hashes agree. Then look for the same revision in nixpkgs
+   (`pkgs/development/web/playwright/ffmpeg.nix`, `x86_64-linux`, a NAR hash
+   of the zip's contents, as `fetchzip` pins it) and, after step 6, compare:
+
+   ```bash
+   node scripts/e2e-verify.mjs nar e2e/.browsers/ffmpeg-<revision> INSTALLATION_COMPLETE DEPENDENCIES_VALIDATED
+   # must print the sha256-... of ffmpeg.nix
+   ```
+
+   Record the nixpkgs commit and hash in `e2e/browsers.sha256`, or that
+   there is none yet (then the ffmpeg hash is trust on first use).
 5. Edit `e2e/browsers.sha256`: the `playwright-core` line, both
-   `<sha256>  <path>` lines, and the comments (versions, URLs, date, sizes).
+   `<sha256>  <path>` lines, the `provenance <path> <builder> <keyid>` and
+   `generation <path> <x-goog-generation>` lines of the headless shell, and
+   the comments (versions, URLs, date, sizes, the provenance's SHA-256 and
+   generation, the witnesses). `scripts/e2e-exec.sh` checks the provenance
+   again each time it downloads the zip (not when it reuses an unchanged
+   install, which needs no network): missing or unreadable provenance,
+   another subject, builder or key id fail; another object generation with
+   the same SHA-256 is only a warning.
 6. Run `node scripts/check-browser-pin.mjs` (must print `Result: PASS`),
    `yarn why playwright-core` (one version only) and
    `yarn turbo run e2e`, which downloads the zips again, checks
