@@ -10,19 +10,29 @@
 #      the ~/.cache/ms-playwright other projects share). Reused when the stamp
 #      e2e/.browsers/.e2e-exec-stamp names the same pinned zips and the
 #      SHA-256 of the installed files, computed again now, is the stamp's.
+#      The stamp catches accidental drift (an interrupted install, a file
+#      edited or deleted, another tool writing there), not an adversary: whoever
+#      can write e2e/.browsers can write the stamp too.
 #      Otherwise installed again, the only way this script installs:
 #        a. download each zip (headless shell, ffmpeg) with curl into a new
-#           temporary directory, from its first source that answers;
+#           temporary directory, from its first source that answers (for the
+#           headless shell, the Chrome for Testing bucket);
 #        b. check its SHA-256 against e2e/browsers.sha256 BEFORE anything
 #           extracts it. A mismatch stops here (no other source is tried: a
 #           different file is not an outage), and e2e/.browsers is not
-#           touched;
+#           touched. For the headless shell, also download the SLSA
+#           provenance the bucket publishes next to the zip and fail unless
+#           it names exactly one subject, the pinned SHA-256, with the
+#           builder and signing key id pinned in e2e/browsers.sha256 (its
+#           DSSE signature is not verified, see there); another bucket
+#           object generation than the pinned one is only a warning. Only on
+#           a download: reusing an unchanged install needs no network;
 #        c. serve the checked zips on 127.0.0.1, on a port the system picks
 #           (scripts/e2e-zip-server.mjs), and run `playwright install
 #           chromium --only-shell` with PLAYWRIGHT_DOWNLOAD_HOST and
 #           PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST pointing at it. The installer
 #           extracts what it gets from there; the server's log must show it
-#           asked for exactly the checked zips;
+#           asked only for the checked zips, and got each of them;
 #        d. launch the headless shell once: Playwright checks the host's
 #           shared libraries at launch and fails if one is missing (the
 #           check at install time is only a warning). Never `--with-deps`
@@ -31,8 +41,15 @@
 #   3. scripts/compose-pages.sh, bddgen, then `playwright test` with the
 #      arguments given to this script.
 #
+# Parallel runs: e2e/.browsers.lock (outside e2e/.browsers, git-ignored) is
+# held shared while a run checks or uses the browsers, and exclusive only
+# while one installs them. The shared lock stays on the descriptor that
+# `playwright test` inherits, so a second run cannot replace the browsers
+# under a test that is using them.
+#
 # Environment. Every node, curl and bash this runs gets `env -i` and only:
-#   PATH, HOME                     always;
+#   PATH, HOME                     always (PATH without node_modules/.bin and
+#                                  yarn's shim directory, see below);
 #   PLAYWRIGHT_BROWSERS_PATH       e2e/.browsers, set here;
 #   PLAYWRIGHT_DOWNLOAD_HOST,      the local zip server, set here and only
 #   PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST   for `playwright install`;
@@ -47,7 +64,13 @@
 # which is what keeps a caller's download host out, and a passThroughEnv
 # would let it back in.
 #
-# Only linux x64 is pinned. Needs node, curl, sha256sum and find (GNU).
+# PATH. Under yarn and turbo, PATH starts with node_modules/.bin, where any
+# installed package can put a bin named curl, flock, sed or anything else.
+# This script drops those entries (and yarn's temporary shim directory and
+# any relative entry) before it looks up a single command, and hashes in
+# Node (scripts/e2e-verify.mjs) rather than with sha256sum.
+#
+# Only linux x64 is pinned. Needs node, curl and flock (util-linux).
 #
 # Usage: scripts/e2e-exec.sh [playwright test arguments...]
 set -euo pipefail
@@ -58,18 +81,32 @@ die() {
   exit 1
 }
 
+clean_path=""
+IFS=: read -r -a path_entries <<< "$PATH"
+for entry in "${path_entries[@]}"; do
+  case "$entry" in
+    /*/node_modules/.bin | /*/node_modules/.bin/ | /tmp/yarn--* | "${TMPDIR:-/tmp}"/yarn--*) continue ;;
+    /*) clean_path="${clean_path:+$clean_path:}$entry" ;;
+    *) continue ;;
+  esac
+done
+PATH="$clean_path"
+export PATH
+
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null && pwd)"
 e2e_dir="$repo_root/e2e"
 browsers_dir="$e2e_dir/.browsers"
+lock_file="$e2e_dir/.browsers.lock"
 stamp_name=".e2e-exec-stamp"
 stamp="$browsers_dir/$stamp_name"
+verify="$repo_root/scripts/e2e-verify.mjs"
 
 [ "$(uname -s) $(uname -m)" = "Linux x86_64" ] \
   || die "e2e/browsers.sha256 pins the linux x64 builds only; this is $(uname -s) $(uname -m)."
-node_bin="$(command -v node)" || die "node is not on PATH."
-for tool in curl sha256sum find; do
-  command -v "$tool" >/dev/null || die "$tool is not on PATH."
-done
+node_bin="$(command -v node)" || die "node is not on PATH (outside node_modules/.bin)."
+curl_bin="$(command -v curl)" || die "curl is not on PATH."
+flock_bin="$(command -v flock)" || die "flock (util-linux) is not on PATH."
+bash_bin="$(command -v bash)" || die "bash is not on PATH."
 
 # What the caller set that this script will not pass on.
 for name in $(compgen -e); do
@@ -83,11 +120,18 @@ base_env=(env -i "PATH=$PATH" "HOME=$HOME")
 echo "node $("${base_env[@]}" "$node_bin" --version) ($node_bin)"
 
 # 1. Pin check. Its last lines say what to install and with which CLI.
-pin_out="$("${base_env[@]}" "$node_bin" "$repo_root/scripts/check-browser-pin.mjs" --entries)" || {
+pin_rc=0
+pin_out="$("${base_env[@]}" "$node_bin" "$repo_root/scripts/check-browser-pin.mjs" --entries)" || pin_rc=$?
+if [ "$pin_rc" -ne 0 ]; then
   printf '%s\n' "$pin_out"
-  die "the browser pin does not match playwright-core (above). Nothing was downloaded."
-}
+  if [ "$pin_rc" -eq 1 ]; then
+    die "e2e/browsers.sha256 does not pin the browser zips of this playwright-core (above). Nothing was downloaded."
+  fi
+  die "could not run the browser pin check (exit $pin_rc, above); if node_modules is missing, run yarn install:all. Nothing was downloaded."
+fi
 zips=()
+provenance=()
+generations=()
 while IFS= read -r line; do
   case "$line" in
     "VERSION "*) core_version="${line#VERSION }" ;;
@@ -96,6 +140,8 @@ while IFS= read -r line; do
     "CLI bddgen "*) bddgen_cli="${line#CLI bddgen }" ;;
     "CORE "*) core_index="${line#CORE }" ;;
     "ZIP "*) zips+=("${line#ZIP }") ;;
+    "PROVENANCE "*) provenance+=("${line#PROVENANCE }") ;;
+    "GENERATION "*) generations+=("${line#GENERATION }") ;;
     *) printf '%s\n' "$line" ;;
   esac
 done <<< "$pin_out"
@@ -115,19 +161,8 @@ for z in "${zips[@]}"; do
   zip_paths+=("$zpath")
 done
 
-# SHA-256 of every installed file, symlink and mode in the install
-# directories, except the two markers Playwright itself writes there
-# (INSTALLATION_COMPLETE, and DEPENDENCIES_VALIDATED on the first launch).
 tree_digest() {
-  local excl=() d
-  for d in "${install_dirs[@]}"; do
-    excl+=(! -path "$d/INSTALLATION_COMPLETE" ! -path "$d/DEPENDENCIES_VALIDATED")
-  done
-  (
-    cd -- "$browsers_dir"
-    find "${install_dirs[@]}" "${excl[@]}" -printf '%y %#m %p\t%l\n' | LC_ALL=C sort
-    find "${install_dirs[@]}" -type f "${excl[@]}" -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum --
-  ) | sha256sum | cut -d' ' -f1
+  "${base_env[@]}" "$node_bin" "$verify" tree "$browsers_dir" "${install_dirs[@]}"
 }
 
 # The install is reused only if e2e/.browsers holds exactly the install
@@ -153,18 +188,19 @@ installed_and_verified() {
   [ "$(sed '$d' "$stamp")" = "$pin_state" ] || { echo "e2e-exec: the stamp names other zips than e2e/browsers.sha256." >&2; return 1; }
   local want have
   want="$(sed -n '$s/^tree //p' "$stamp")"
-  have="$(tree_digest)"
+  have="$(tree_digest)" || return 1
   [ -n "$want" ] && [ "$want" = "$have" ] || { echo "e2e-exec: the installed browser files changed since they were installed (tree $have, stamp ${want:-none})." >&2; return 1; }
   echo "browsers: installed from the checked zips, files unchanged (tree sha256 $have); not downloaded."
 }
 
 work=""
 server_pid=""
-# Stops the zip server (if this script started it and it still runs) and
-# removes the temporary directory, on any exit.
+# Stops the zip server (if this script started it) and removes the
+# temporary directory, on any exit.
 stop_server() {
   [ -n "$server_pid" ] || return 0
-  if [ -d "/proc/$server_pid" ]; then kill "$server_pid"; fi
+  # It may have exited already; then there is nothing to signal.
+  kill "$server_pid" 2>/dev/null || true
   local rc=0
   wait "$server_pid" || rc=$?
   server_pid=""
@@ -177,40 +213,64 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Downloads $2 to $1 from the first URL that answers ($3...). Prints
+# "<http code> <bytes> <seconds> <final url> [<x-goog-generation>]" on
+# success.
+download() {
+  local out="$1" what="$2" url got
+  shift 2
+  for url in "$@"; do
+    echo "download: $url" >&2
+    if got="$("${base_env[@]}" "$curl_bin" -q --fail --silent --show-error --location \
+          --proto '=https' --proto-redir '=https' --tlsv1.2 \
+          --retry 3 --connect-timeout 30 --max-time 900 \
+          --write-out '%{http_code} %{size_download} %{time_total} %{url_effective} %header{x-goog-generation}' \
+          --output "$out" "$url")"; then
+      printf '%s\n' "$got"
+      return 0
+    fi
+    echo "e2e-exec: warning: could not download $url; trying the next source." >&2
+  done
+  die "could not download $what from any source ($*). Nothing was extracted."
+}
+
 install_browsers() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/e2e-browsers.XXXXXX")"
-  mkdir -p "$work/zips"
-  curl --version | sed -n '1p'
+  mkdir -p "$work/zips" "$work/provenance"
+  "$curl_bin" --version | sed -n '1p'
 
   # a + b. Download and check each zip; nothing extracts anything yet.
-  local z sha zpath zdir urls url got part name
+  local z p sha zpath zdir urls part got actual http_code size seconds final_url generation purl pfile ppath builder keyid gpath want_gen
   for z in "${zips[@]}"; do
     read -r sha zpath zdir urls <<< "$z"
-    name="${zpath##*/}"
     mkdir -p "$work/zips/${zpath%/*}"
     part="$work/zips/$zpath.part"
-    got=""
-    for url in $urls; do
-      echo "download: $url"
-      if got="$("${base_env[@]}" curl -q --fail --silent --show-error --location \
-            --proto '=https' --proto-redir '=https' --tlsv1.2 \
-            --retry 3 --connect-timeout 30 --max-time 900 \
-            --write-out '%{http_code} %{size_download} %{time_total} %{url_effective}' \
-            --output "$part" "$url")"; then
-        break
-      fi
-      echo "e2e-exec: warning: could not download $url; trying the next source." >&2
-      got=""
-    done
-    [ -n "$got" ] || die "could not download $zpath from any source ($urls). Nothing was extracted."
-    read -r http_code size seconds final_url <<< "$got"
-    echo "  HTTP $http_code, $size bytes in ${seconds}s from $final_url"
-    actual="$(sha256sum -- "$part" | cut -d' ' -f1)"
+    # shellcheck disable=SC2086 # $urls is a space-separated list
+    got="$(download "$part" "$zpath" $urls)"
+    read -r http_code size seconds final_url generation <<< "$got"
+    echo "  HTTP $http_code, $size bytes in ${seconds}s from $final_url${generation:+ (object generation $generation)}"
+    actual="$("${base_env[@]}" "$node_bin" "$verify" sha256 "$part")"
     echo "  sha256 $actual"
-    if ! (cd -- "${part%/*}" && printf '%s  %s\n' "$sha" "${part##*/}" | sha256sum --check --status --strict -); then
-      die "SHA-256 mismatch for $zpath downloaded from $final_url: got $actual, e2e/browsers.sha256 pins $sha. Nothing was extracted and e2e/.browsers was not touched."
-    fi
-    echo "  OK: matches e2e/browsers.sha256 ($name)"
+    [ "$actual" = "$sha" ] \
+      || die "SHA-256 mismatch for $zpath downloaded from $final_url: got $actual, e2e/browsers.sha256 pins $sha. Nothing was extracted and e2e/.browsers was not touched."
+    echo "  OK: matches e2e/browsers.sha256"
+    for p in "${generations[@]}"; do
+      read -r gpath want_gen <<< "$p"
+      [ "$gpath" = "$zpath" ] || continue
+      [ "$generation" = "$want_gen" ] \
+        || echo "e2e-exec: warning: $zpath is object generation ${generation:-unknown}, e2e/browsers.sha256 recorded $want_gen; same SHA-256, so the bytes are the pinned ones (the bucket rewrote the object)." >&2
+    done
+    for p in "${provenance[@]}"; do
+      read -r ppath purl builder keyid <<< "$p"
+      [ "$ppath" = "$zpath" ] || continue
+      pfile="$work/provenance/${zpath##*/}.intoto.jsonl"
+      got="$(download "$pfile" "the provenance of $zpath" "$purl")"
+      read -r http_code size seconds final_url generation <<< "$got"
+      echo "  HTTP $http_code, $size bytes in ${seconds}s from $final_url"
+      "${base_env[@]}" "$node_bin" "$verify" provenance "$pfile" "$sha" "$builder" "$keyid" \
+        | sed 's/^/  /' \
+        || die "the SLSA provenance of $zpath ($purl) does not match e2e/browsers.sha256 (above). Nothing was extracted and e2e/.browsers was not touched."
+    done
     mv -f -- "$part" "$work/zips/$zpath"
   done
 
@@ -225,7 +285,7 @@ install_browsers() {
   local i
   for i in $(seq 1 100); do
     [ -s "$work/port" ] && break
-    kill -0 "$server_pid" 2>/dev/null || die "the local zip server exited before listening."
+    [ -d "/proc/$server_pid" ] || die "the local zip server exited before listening."
     sleep 0.1
   done
   [ -s "$work/port" ] || die "the local zip server did not start listening within 10 s."
@@ -242,12 +302,28 @@ install_browsers() {
   stop_server || die "the local zip server exited with an error."
   echo "zip server log:"
   sed 's/^/  /' "$work/server.log"
-  # Every request was a GET of a checked zip, answered 200, and each zip was
-  # asked for: the installer took what was checked and nothing else.
-  local requests expected
-  requests="$(sed '1{/^listening on /d}' "$work/server.log" | LC_ALL=C sort)"
-  expected="$(for zpath in "${zip_paths[@]}"; do echo "GET /$zpath 200 $(stat -c %s -- "$work/zips/$zpath") bytes"; done | LC_ALL=C sort)"
-  [ "$requests" = "$expected" ] || die "the installer did not download exactly the checked zips from the local server (log above)."
+  # Every request was for a checked zip, and each zip was sent whole at
+  # least once: the installer took what was checked and nothing else. A zip
+  # sent more than once (the installer retries after a failed or partial
+  # download) is the same checked file each time.
+  local line complete
+  while IFS= read -r line; do
+    case "$line" in
+      "listening on "*) continue ;;
+    esac
+    local ok=0
+    for zpath in "${zip_paths[@]}"; do
+      case "$line" in
+        "GET /$zpath 200 $(stat -c %s -- "$work/zips/$zpath") bytes" | "GET /$zpath aborted") ok=1 ;;
+      esac
+    done
+    [ "$ok" -eq 1 ] || die "the installer asked the local server for something other than a checked zip: $line"
+  done < "$work/server.log"
+  for zpath in "${zip_paths[@]}"; do
+    complete="$(grep -c -F -x "GET /$zpath 200 $(stat -c %s -- "$work/zips/$zpath") bytes" "$work/server.log")" \
+      || die "the installer never downloaded $zpath whole from the local server (log above)."
+    [ "$complete" -eq 1 ] || echo "e2e-exec: note: $zpath was sent whole $complete times (the installer retried); every copy was the checked file."
+  done
 
   for zdir in "${install_dirs[@]}"; do
     [ -f "$browsers_dir/$zdir/INSTALLATION_COMPLETE" ] || die "playwright install did not complete $zdir."
@@ -277,9 +353,25 @@ install_browsers() {
   echo "browsers: installed from the checked zips (tree sha256 $digest)."
 }
 
-# 2.
+# Takes the lock on fd 9 in mode $1 (-s or -x), saying so if it has to wait.
+lock() {
+  if ! "$flock_bin" -n "$1" 9; then
+    echo "e2e-exec: waiting for another e2e run (lock $lock_file)..."
+    "$flock_bin" -w 1800 "$1" 9 || die "gave up waiting 30 min for $lock_file."
+  fi
+}
+
+# 2. Check under the shared lock; install, if needed, under the exclusive
+# one (checking again: another run may have installed meanwhile); go on
+# with the shared lock, which `playwright test` inherits.
+exec 9>> "$lock_file"
+lock -s
 if ! installed_and_verified; then
-  install_browsers
+  lock -x
+  if ! installed_and_verified; then
+    install_browsers
+  fi
+  lock -s
 fi
 # The test run below replaces this shell (exec), so the EXIT trap would not
 # run: clean up now.
@@ -296,7 +388,7 @@ for name in $(compgen -e); do
   esac
 done
 
-(cd -- "$repo_root" && "${base_env[@]}" bash scripts/compose-pages.sh)
+(cd -- "$repo_root" && "${base_env[@]}" "$bash_bin" scripts/compose-pages.sh)
 cd -- "$e2e_dir"
 "${test_env[@]}" "$node_bin" "$bddgen_cli"
 exec "${test_env[@]}" "$node_bin" "$playwright_cli" test "$@"

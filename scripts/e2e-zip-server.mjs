@@ -7,7 +7,10 @@
 // path, and nothing else: no directory listing, no other path (404), only
 // GET and HEAD (405). Listens on 127.0.0.1 on a port the system picks, and
 // writes that port to <port-file> once it listens. Logs one line per request
-// to <log-file>, which e2e-exec.sh reads to show what the installer asked for.
+// to <log-file> when its response ends: "GET /<path> 200 <size> bytes" for a
+// zip sent whole, "GET /<path> aborted" when the client hung up first (the
+// installer then retries), "<method> <url> <status>" otherwise. e2e-exec.sh
+// reads it to check what the installer asked for.
 //
 // Usage: node scripts/e2e-zip-server.mjs <dir> <port-file> <log-file> <path>...
 
@@ -39,12 +42,15 @@ const server = createServer((req, res) => {
   let status = 200;
   if (req.method !== 'GET' && req.method !== 'HEAD') status = 405;
   else if (!entry) status = 404;
-  log(`${req.method} ${req.url} ${status}${status === 200 ? ` ${entry.size} bytes` : ''}`);
   if (status !== 200) {
+    log(`${req.method} ${req.url} ${status}`);
     res.writeHead(status, { 'content-length': '0', connection: 'close' });
     res.end();
     return;
   }
+  res.on('close', () => {
+    log(res.writableFinished ? `${req.method} ${req.url} 200 ${entry.size} bytes` : `${req.method} ${req.url} aborted`);
+  });
   res.writeHead(200, { 'content-type': 'application/zip', 'content-length': String(entry.size) });
   if (req.method === 'HEAD') {
     res.end();
