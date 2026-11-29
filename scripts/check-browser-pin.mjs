@@ -30,6 +30,11 @@
 //   CLI <name> <absolute path>              playwright, bddgen
 //   CORE <absolute path of playwright-core's index.mjs>
 //   ZIP <sha256> <path> <install dir> <url>...   download sources in order
+//   PROVENANCE <path> <url> <builder> <keyid>   SLSA provenance of that zip
+//                                           and what it must name
+//                                           (headless shell only)
+//   GENERATION <path> <n>                   bucket object generation seen
+//                                           when the zip was pinned
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -41,17 +46,16 @@ import { escapeData } from './lib/gate-report.mjs';
 export const PIN_FILE = 'e2e/browsers.sha256';
 const TITLE = 'Browser pin mismatch';
 
-// Where each kind of zip can be downloaded from, in order. The first source
-// of each is the one `playwright install` itself would use.
-//   headless shell: the Playwright CDN (which redirected to the Chrome for
-//     Testing bucket on 2026-11-28) and the bucket itself;
-//   ffmpeg: the Playwright mirrors, in the installer's order.
+// Where each kind of zip can be downloaded from, in order. The pinned bytes
+// are the publisher's:
+//   headless shell: the Chrome for Testing bucket (Google's), first; the
+//     Playwright CDN URL the installer uses is only a fallback, and on
+//     2026-11-28 it answered with a 307 redirect to that same object;
+//   ffmpeg: the Playwright mirrors (Microsoft's), in the installer's order.
+const CFT_BUCKET = 'https://storage.googleapis.com/chrome-for-testing-public';
 export function sourcesFor(zipPath) {
   if (zipPath.startsWith('builds/cft/')) {
-    return [
-      `https://cdn.playwright.dev/${zipPath}`,
-      `https://storage.googleapis.com/chrome-for-testing-public/${zipPath.slice('builds/cft/'.length)}`,
-    ];
+    return [`${CFT_BUCKET}/${zipPath.slice('builds/cft/'.length)}`, `https://cdn.playwright.dev/${zipPath}`];
   }
   return [
     `https://cdn.playwright.dev/dbazure/download/playwright/${zipPath}`,
@@ -60,14 +64,24 @@ export function sourcesFor(zipPath) {
   ];
 }
 
+// The SLSA provenance the Chrome for Testing bucket publishes next to each
+// zip (<zip URL>.intoto.jsonl), or null for a zip that has none (ffmpeg).
+export function provenanceFor(zipPath) {
+  return zipPath.startsWith('builds/cft/') ? `${CFT_BUCKET}/${zipPath.slice('builds/cft/'.length)}.intoto.jsonl` : null;
+}
+
 export class PinError extends Error {}
 
-// e2e/browsers.sha256 -> { version, entries: [{ sha256, path }] }.
+// e2e/browsers.sha256 -> { version, entries: [{ sha256, path }],
+// provenance: Map path -> { builder, keyid }, generation: Map path -> n }.
 export function parsePin(text) {
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
   let version = null;
   const entries = [];
+  const provenance = new Map();
+  const generation = new Map();
+  const ZIP_PATH = 'builds\\/[A-Za-z0-9._-]+(?:\\/[A-Za-z0-9._-]+)*\\.zip';
   lines.forEach((line, i) => {
     const where = `${PIN_FILE} line ${i + 1}`;
     if (line === '' || line.startsWith('#')) return;
@@ -78,9 +92,21 @@ export function parsePin(text) {
       version = v[1];
       return;
     }
-    const e = /^([0-9a-f]{64}) {2}(builds\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.zip)$/.exec(line);
+    const pv = new RegExp(`^provenance (${ZIP_PATH}) (//[A-Za-z0-9._/-]+) (gcpkms://[A-Za-z0-9._/-]+)$`).exec(line);
+    if (pv) {
+      if (provenance.has(pv[1])) throw new PinError(`${where}: a second provenance line for ${pv[1]}`);
+      provenance.set(pv[1], { builder: pv[2], keyid: pv[3] });
+      return;
+    }
+    const g = new RegExp(`^generation (${ZIP_PATH}) ([0-9]{1,20})$`).exec(line);
+    if (g) {
+      if (generation.has(g[1])) throw new PinError(`${where}: a second generation line for ${g[1]}`);
+      generation.set(g[1], g[2]);
+      return;
+    }
+    const e = new RegExp(`^([0-9a-f]{64}) {2}(${ZIP_PATH})$`).exec(line);
     if (!e) {
-      throw new PinError(`${where}: expected "playwright-core <version>" or "<sha256, 64 lowercase hex>  builds/<path>.zip", got ${JSON.stringify(line.slice(0, 120))}`);
+      throw new PinError(`${where}: expected "playwright-core <version>", "<sha256, 64 lowercase hex>  builds/<path>.zip", "provenance builds/<path>.zip //<builder> gcpkms://<keyid>" or "generation builds/<path>.zip <number>", got ${JSON.stringify(line.slice(0, 120))}`);
     }
     if (e[2].split('/').some((s) => s === '.' || s === '..')) throw new PinError(`${where}: "." or ".." in ${e[2]}`);
     if (entries.some((x) => x.path === e[2])) throw new PinError(`${where}: ${e[2]} is pinned twice`);
@@ -88,7 +114,10 @@ export function parsePin(text) {
   });
   if (version === null) throw new PinError(`${PIN_FILE}: no "playwright-core <version>" line`);
   if (entries.length === 0) throw new PinError(`${PIN_FILE}: no zip is pinned`);
-  return { version, entries };
+  for (const p of [...provenance.keys(), ...generation.keys()]) {
+    if (!entries.some((e) => e.path === p)) throw new PinError(`${PIN_FILE}: a provenance or generation line for ${p}, which has no SHA-256 line`);
+  }
+  return { version, entries, provenance, generation };
 }
 
 // browsers.json of playwright-core -> the zips `playwright install chromium
@@ -202,11 +231,11 @@ export function checkBrowserPin(root) {
   }
 
   if (lockVersions && (lockVersions.length !== 1 || lockVersions[0] !== core.version)) {
-    error(`yarn.lock has playwright-core ${lockVersions.join(', ') || 'none'}, node_modules has ${core.version}: exactly one version is expected, the installed one (run yarn install:all; two versions would mean two browser builds, one of them unpinned).`);
+    error(`yarn.lock has playwright-core ${lockVersions.join(', ') || 'none'}, node_modules has ${core.version}: exactly one version is expected, the installed one. Run yarn install:all; if yarn.lock still has two, run \`yarn why playwright-core\` and align the ranges that pull it in (the @playwright/test version in e2e/package.json and any other package that depends on playwright or playwright-core) so they resolve to one version: two versions would mean two browser builds, one of them unpinned.`);
   }
 
   if (pin && expected) {
-    const howTo = `A PR that updates Playwright must update ${PIN_FILE} in the same PR: set "playwright-core ${core.version}" and, for each zip below, the SHA-256 of the zip downloaded from both origins (they must agree). See CONTRIBUTING.md, "Playwright upgrades". Zips of ${core.version}: ${expected.map((z) => `${z.path} (${z.label}; ${sourcesFor(z.path).join(' , ')})`).join('; ')}.`;
+    const howTo = `A PR that updates Playwright must update ${PIN_FILE} in the same PR: set "playwright-core ${core.version}" and, for each zip below, the SHA-256 of the zip as its publisher serves it: the headless shell from the Chrome for Testing bucket, checked against the SLSA provenance next to it; ffmpeg from the Playwright mirrors, compared with the hash nixpkgs recorded when it has one. See CONTRIBUTING.md, "Playwright upgrades". Zips of ${core.version}: ${expected.map((z) => `${z.path} (${z.label}; ${sourcesFor(z.path).join(' , ')})`).join('; ')}.`;
     if (pin.version !== core.version) {
       error(`playwright-core is ${core.version}, but ${PIN_FILE} pins the browser zips of ${pin.version}. ${howTo}`);
     } else {
@@ -214,6 +243,15 @@ export function checkBrowserPin(root) {
       const have = new Set(pin.entries.map((e) => e.path));
       const missing = [...want].filter((p) => !have.has(p));
       const extra = [...have].filter((p) => !want.has(p));
+      for (const z of expected) {
+        const needs = provenanceFor(z.path) !== null;
+        if (needs && (!pin.provenance.has(z.path) || !pin.generation.has(z.path))) {
+          error(`${PIN_FILE} has no "provenance ${z.path} <builder> <keyid>" or no "generation ${z.path} <number>" line: the headless shell is pinned with the builder and signing key its SLSA provenance names and the bucket object generation. ${howTo}`);
+        }
+        if (!needs && (pin.provenance.has(z.path) || pin.generation.has(z.path))) {
+          error(`${PIN_FILE} has a provenance or generation line for ${z.path}, which has no provenance in the Chrome for Testing bucket.`);
+        }
+      }
       if (missing.length || extra.length) {
         error(`${PIN_FILE} does not pin the zips of playwright-core ${core.version}${missing.length ? `; missing: ${missing.join(', ')}` : ''}${extra.length ? `; not used by this version: ${extra.join(', ')}` : ''}. ${howTo}`);
       }
@@ -231,6 +269,10 @@ export function checkBrowserPin(root) {
     ...expected.map((z) => {
       const { sha256 } = pin.entries.find((e) => e.path === z.path);
       return ['ZIP', sha256, z.path, z.dir, ...sourcesFor(z.path)].join(' ');
+    }),
+    ...expected.filter((z) => provenanceFor(z.path)).flatMap((z) => {
+      const { builder, keyid } = pin.provenance.get(z.path);
+      return [`PROVENANCE ${z.path} ${provenanceFor(z.path)} ${builder} ${keyid}`, `GENERATION ${z.path} ${pin.generation.get(z.path)}`];
     }),
   ];
   return { ok: true, lines: out, entries, browserVersion: expected[0].browserVersion };
@@ -257,7 +299,8 @@ function main(argv) {
     }
     return 0;
   } catch (e) {
-    console.error(`::error file=${PIN_FILE},title=${TITLE}::${escapeData(e.message)}`);
+    // Not a mismatch: the check could not read what it compares.
+    console.error(`::error file=${PIN_FILE},title=Browser pin check could not run::${escapeData(e.message)}`);
     return e.exitCode ?? 2;
   }
 }

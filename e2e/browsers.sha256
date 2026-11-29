@@ -8,25 +8,72 @@
 #   playwright-core <version>    the one playwright-core this pin is for
 #   <sha256>  <path>             one line per zip, the path the installer
 #                                asks its download host for
+#   provenance <path> <builder> <keyid>
+#                                headless shell only: the builder and the
+#                                signing key id its SLSA provenance must name
+#   generation <path> <number>   headless shell only: the bucket object
+#                                generation when it was pinned (another
+#                                generation with the same SHA-256 is a
+#                                warning, not a failure)
 # The paths must be exactly the ones playwright-core's browsers.json gives
 # for linux x64: the headless shell and ffmpeg.
 #
-# chrome-headless-shell 159.0.8154.6 (revision 1255), checked 2026-11-28.
-# Downloaded from both origins; both zips had this SHA-256 (131851262 bytes):
-#   https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
-#   https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
-# The second URL is the one the Chrome for Testing version endpoint lists
-# (https://googlechromelabs.github.io/chrome-for-testing/159.0.8154.6.json).
-# On that day the first URL answered with a 307 redirect to the second, so
-# the two downloads were the same object of Google's bucket (same ETag and
-# generation), not two independent copies.
+# What the pin proves. Each hash is the publisher's bytes, as served over TLS
+# from the publisher's own storage on the day below, and a code owner reviews
+# every change of this file. It is not a reproducible build and not a
+# verified signature.
 #
-# ffmpeg revision 1013, checked 2026-11-28 (2302701 bytes). Trust on first
-# use: there is no second publisher. The three Playwright mirrors are all
-# Microsoft's; two were compared and agreed:
+# chrome-headless-shell 159.0.8154.6 (revision 1255), checked 2026-11-28.
+#   Origin (the publisher, Google's Chrome for Testing bucket; the URL the
+#   Chrome for Testing version endpoint lists,
+#   https://googlechromelabs.github.io/chrome-for-testing/159.0.8154.6.json):
+#     https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+#     131851262 bytes, object generation 1794440055755891
+#     (2026-11-11 23:34:15 UTC), ETag/md5 0492434a84607cbadea5e027be5e1b4c.
+#   The URL playwright-core itself uses,
+#     https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+#   answered with a 307 redirect to that same object (same generation and
+#   ETag): it is not a second witness, only another way to the same bytes.
+#   SLSA provenance published next to the zip (zip URL + .intoto.jsonl):
+#     5512 bytes, sha256 5552b5301837176c113841f9a97585efe9f8ecc089f7ea312553656367fcd0d1,
+#     object generation 1794440076477641 (2026-11-11 23:34:36 UTC);
+#     in-toto v0.1 statement, SLSA provenance v0.2, builder
+#     //bcid.corp.google.com/builders/luci/chrome/l2, built 2026-11-11
+#     21:16:29 to 23:34:36 UTC; its one subject has the sha256 pinned below.
+#   Each time scripts/e2e-exec.sh downloads the zip (not on a run that reuses
+#   an installed, unchanged browser, which needs no network), it also
+#   downloads the provenance and fails if it is missing or unreadable, if it
+#   has other than exactly one subject, if that subject is not the pinned
+#   hash, or if its builder or its signature's key id is not the one on the
+#   "provenance" line below. Another object generation than the "generation"
+#   line, with the same hash, is only a warning. The provenance file's own hash is not
+#   pinned: it would add nothing to the zip's (already pinned), and a re-signed
+#   provenance for the same zip would then fail every run. Its DSSE signature
+#   is NOT verified: it names a Google Cloud KMS key (the key id on the
+#   "provenance" line) whose public key is not published anywhere outside the bucket that this
+#   repository could pin. So the provenance is the publisher's claim, read
+#   over the same TLS connection, not a second proof.
+#   Witness from another observer: none yet (nixpkgs is at 156.0.8078.4). The
+#   first run on a GitHub-hosted runner, another network, will be one, when
+#   the end-to-end CI job is added.
+#
+# ffmpeg revision 1013, checked 2026-11-28 (2302701 bytes). There is no
+# second publisher: the three Playwright mirrors are all Microsoft's. Two were
+# compared and agreed:
 #   https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip
 #     (307 to playwright.download.prss.microsoft.com, same path)
 #   https://cdn.playwright.dev/builds/ffmpeg/1013/ffmpeg-linux.zip
+# Witness from another observer and another date: nixpkgs recorded the NAR
+# hash of this zip's contents on 2026-10-15 (pkgs/development/web/playwright/
+# ffmpeg.nix, x86_64-linux, commit ed3ab557c98d46c3678089994f39e6c649d19315,
+# "playwright: 1.63.0 -> 1.64.1", ffmpeg revision 1013):
+#   sha256-5+WbgtmcKkTaSurejqzkkglNI/0dW7ePxbltOeCiakI=
+# and the NAR hash of e2e/.browsers/ffmpeg-1013 installed from this zip
+# (without Playwright's two markers) is the same:
+#   node scripts/e2e-verify.mjs nar e2e/.browsers/ffmpeg-1013 INSTALLATION_COMPLETE DEPENDENCIES_VALIDATED
+# So the ffmpeg hash is no longer only trust on first use.
 playwright-core 1.65.1
 77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458  builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+provenance builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip //bcid.corp.google.com/builders/luci/chrome/l2 gcpkms://projects/chops-kms/locations/global/keyRings/chrome-official/cryptoKeys/official-signing-key-bcid-l2/cryptoKeyVersions/1
+generation builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip 1794440055755891
 ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679  builds/ffmpeg/1013/ffmpeg-linux.zip

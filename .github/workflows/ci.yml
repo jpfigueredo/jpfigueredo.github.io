@@ -573,13 +573,14 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # Unit tests of scripts/check-browser-pin.mjs (throwaway repositories
         # in a temp dir, no network; one case reads this checkout, so it runs
-        # after install). Same rules as the gate self-tests: fails if any test
+        # after install) and of scripts/e2e-verify.mjs (the provenance check
+        # and hashes of scripts/e2e-exec.sh; synthetic files, no network). Same rules as the gate self-tests: fails if any test
         # fails, fewer than BROWSER_PIN_MIN_TESTS pass, or any is skipped or
         # todo. Raise the number when you add tests.
         env:
-          BROWSER_PIN_MIN_TESTS: "29"
+          BROWSER_PIN_MIN_TESTS: "61"
         run: |
-          node --test --test-reporter=tap scripts/check-browser-pin.test.mjs | tee "$RUNNER_TEMP/browser-pin-tests.tap"
+          node --test --test-reporter=tap scripts/check-browser-pin.test.mjs scripts/e2e-verify.test.mjs | tee "$RUNNER_TEMP/browser-pin-tests.tap"
           TAP="$RUNNER_TEMP/browser-pin-tests.tap"
           for k in pass fail skipped todo; do
             if [ "$(grep -c "^# $k [0-9][0-9]*\$" "$TAP")" -ne 1 ]; then
