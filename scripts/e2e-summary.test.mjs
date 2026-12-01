@@ -130,6 +130,30 @@ describe('summarize()', () => {
     }
   });
 
+  it('records the outcome of the install, build and suite steps', () => {
+    const env = { E2E_SUMMARY_INSTALL_OUTCOME: 'success', E2E_SUMMARY_BUILD_OUTCOME: 'failure', E2E_SUMMARY_SUITE_OUTCOME: 'skipped' };
+    const s = summarize({ reportText: null, env, suiteExitCode: null });
+    assert.deepEqual(s.steps, { install: 'success', build: 'failure', suite: 'skipped' });
+    const none = summarize({ reportText: null, env: {}, suiteExitCode: null });
+    assert.deepEqual(none.steps, { install: null, build: null, suite: null });
+  });
+
+  it('drops a step outcome that is not one GitHub reports', () => {
+    const env = { E2E_SUMMARY_INSTALL_OUTCOME: 'Success', E2E_SUMMARY_BUILD_OUTCOME: 'success\n::notice::x', E2E_SUMMARY_SUITE_OUTCOME: 'cancelled' };
+    const s = summarize({ reportText: null, env, suiteExitCode: null });
+    assert.deepEqual(s.steps, { install: null, build: null, suite: 'cancelled' });
+  });
+
+  it('marks a report with an unknown test status as invalid, with no counts', () => {
+    for (const status of ['passed', 'expected\n::notice::x', '::notice::x', 7, null]) {
+      const s = summarize({ reportText: JSON.stringify(report({ specs: [spec('t', status, [['passed', 1]])] })), env: {}, suiteExitCode: 0 });
+      assert.equal(s.report, 'invalid', String(status));
+      assert.equal(s.stats, null);
+      assert.deepEqual(s.tests, []);
+      assert.match(s.reportError, /status/);
+    }
+  });
+
   it('keeps no error text, output or attachment from the report', () => {
     const doc = report();
     const t = doc.suites[0].suites[0].specs[0].tests[0];
@@ -148,7 +172,7 @@ describe('e2e-summary.mjs (CLI)', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.summary.report, 'ok');
     assert.equal(r.summary.suiteExitCode, 0);
-    assert.match(r.stdout, /^forbidOnly: true, retries: chromium=1$/m);
+    assert.match(r.stdout, /^e2e-summary: forbidOnly: true, retries: chromium=1$/m);
   });
 
   it('fails a CI run whose report has forbidOnly off, after writing summary.json', () => {
@@ -167,7 +191,7 @@ describe('e2e-summary.mjs (CLI)', () => {
   it('accepts forbidOnly and retries off outside CI (a local run)', () => {
     const r = run(tmp(), { reportDoc: report({ forbidOnly: false, retries: 0 }), args: ['--suite-exit-code', '0'] });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^forbidOnly: false, retries: chromium=0$/m);
+    assert.match(r.stdout, /^e2e-summary: forbidOnly: false, retries: chromium=0$/m);
   });
 
   it('fails when the suite exited 0 but left no readable report', () => {
@@ -206,6 +230,43 @@ describe('e2e-summary.mjs (CLI)', () => {
     const r = run(dir, { args: ['--suite-exit-code', '1'], env: { GITHUB_OUTPUT: out } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(readFileSync(out, 'utf8'), 'flaky=0\nunexpected=0\n');
+  });
+
+  it('fails on a report with an unknown test status, whatever the suite exit code', () => {
+    for (const code of ['0', '1']) {
+      const doc = report({ specs: [spec('t', 'expected\n::notice::injected', [['passed', 1]])] });
+      const r = run(tmp(), { reportDoc: doc, args: ['--suite-exit-code', code], env: { CI: 'true' } });
+      assert.equal(r.status, 1, code);
+      assert.equal(r.summary.report, 'invalid');
+      assert.match(r.stdout, /^::error title=e2e summary::.*::notice::injected/m);
+      assert.doesNotMatch(r.stdout, /^::notice/m);
+    }
+  });
+
+  it('starts every line it prints with its own prefix, whatever the titles hold', () => {
+    const doc = report({
+      specs: [
+        spec('::notice::title at the start', 'expected', [['passed', 1]]),
+        spec('a\n::warning::after a newline', 'flaky', [['failed', 1], ['passed', 1]]),
+        spec('b\r\n::error::after CRLF\u2028::notice::x', 'expected', [['passed', 1]]),
+      ],
+      stats: { startTime: 't', duration: 1, expected: 2, skipped: 0, unexpected: 0, flaky: 1 },
+    });
+    doc.suites[0].suites[0].title = 'Suite\n::notice::in a suite title';
+    const r = run(tmp(), { reportDoc: doc, args: ['--suite-exit-code', '0'], env: { CI: 'true' } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const lines = r.stdout.split('\n').filter((l) => l !== '');
+    assert.ok(lines.length > 5);
+    for (const line of lines) assert.match(line, /^e2e-summary: /, line);
+    assert.match(r.stdout, /::notice::title at the start/);
+  });
+
+  it('prints the step outcomes', () => {
+    const env = { CI: 'true', E2E_SUMMARY_INSTALL_OUTCOME: 'success', E2E_SUMMARY_BUILD_OUTCOME: 'failure', E2E_SUMMARY_SUITE_OUTCOME: 'skipped' };
+    const r = run(tmp(), { args: ['--suite-exit-code', 'unknown'], env });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^e2e-summary: steps: install success, build failure, suite skipped$/m);
+    assert.deepEqual(r.summary.steps, { install: 'success', build: 'failure', suite: 'skipped' });
   });
 
   it('exits 2 on bad usage', () => {

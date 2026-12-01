@@ -6,17 +6,26 @@
 //
 // What goes into summary.json: the run (GITHUB_REPOSITORY, GITHUB_RUN_ID,
 // GITHUB_RUN_ATTEMPT, GITHUB_SHA, GITHUB_JOB, and E2E_SUMMARY_HEAD_SHA, the
-// pull request head, when set), the exit code of the suite step, the
-// Playwright version, forbidOnly, the retries of each project, the report's
+// pull request head, when set), the outcome of the install, build and suite
+// steps (E2E_SUMMARY_INSTALL_OUTCOME, _BUILD_OUTCOME, _SUITE_OUTCOME: a
+// broken build and a suite that did not run look different), the exit code
+// of the suite step, the Playwright version, forbidOnly, the retries of each project, the report's
 // totals, and per test its title, file, tags, project, status, attempts and
 // duration. Nothing else: no error message, output, attachment or path, so
 // the file holds only what the job log already shows. The artifact is public
-// to anyone signed in to GitHub.
+// to anyone signed in to GitHub, and it is what the pull request's own code
+// wrote: the job conclusion GitHub records is the fact, this file is a claim.
+//
+// Test titles come from the pull request. Every line this prints starts with
+// "e2e-summary: " (so a title cannot start a workflow command such as
+// ::notice::), except its own annotations, whose data is escaped. A test
+// status other than expected, unexpected, flaky or skipped makes the report
+// "invalid" (no counts) and fails.
 //
 // Always writes summary.json, also when the report is missing or unreadable
 // (then "report" says so and there are no counts). Exit:
 //   0  written;
-//   1  written, but: CI is set and the report has forbidOnly off or a project
+//   1  written, but: the report has an unknown test status; or CI is set and the report has forbidOnly off or a project
 //      with no retry (playwright.config.ts turns both on when CI is set, so
 //      the variable did not reach Playwright); or the suite exited 0 and
 //      left no readable report;
@@ -38,6 +47,13 @@ const uint = (v) => (typeof v === 'string' && UINT_RE.test(v) ? Number(v) : null
 const sha = (v) => (typeof v === 'string' && SHA_RE.test(v) ? v : null);
 const str = (v) => (typeof v === 'string' && v !== '' ? oneLine(v) : null);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const STATUSES = new Set(['expected', 'unexpected', 'flaky', 'skipped']);
+const OUTCOMES = new Set(['success', 'failure', 'cancelled', 'skipped']);
+const outcome = (v) => (OUTCOMES.has(v) ? v : null);
+const PREFIX = 'e2e-summary: ';
+const say = (line) => console.log(`${PREFIX}${oneLine(line)}`);
+
+class InvalidReport extends Error {}
 
 function runOf(env) {
   return {
@@ -59,6 +75,9 @@ function testsOf(suites, parents = []) {
     for (const spec of Array.isArray(suite.specs) ? suite.specs : []) {
       for (const t of Array.isArray(spec.tests) ? spec.tests : []) {
         const results = Array.isArray(t.results) ? t.results : [];
+        if (!STATUSES.has(t.status)) {
+          throw new InvalidReport(`test status ${JSON.stringify(t.status)} is not one of ${[...STATUSES].join(', ')}`);
+        }
         out.push({
           title: oneLine([...titles, spec.title].join(' › ')),
           file: str(spec.file ?? suite.file),
@@ -80,6 +99,11 @@ export function summarize({ reportText, env, suiteExitCode }) {
     schema: 1,
     run: runOf(env),
     ci: Boolean(env.CI),
+    steps: {
+      install: outcome(env.E2E_SUMMARY_INSTALL_OUTCOME),
+      build: outcome(env.E2E_SUMMARY_BUILD_OUTCOME),
+      suite: outcome(env.E2E_SUMMARY_SUITE_OUTCOME),
+    },
     suiteExitCode,
     report: 'missing',
     playwright: null,
@@ -100,6 +124,15 @@ export function summarize({ reportText, env, suiteExitCode }) {
     summary.report = 'unreadable';
     return summary;
   }
+  let tests;
+  try {
+    tests = testsOf(doc.suites);
+  } catch (err) {
+    if (!(err instanceof InvalidReport)) throw err;
+    summary.report = 'invalid';
+    summary.reportError = err.message;
+    return summary;
+  }
   summary.report = 'ok';
   summary.playwright = str(config.version);
   summary.forbidOnly = config.forbidOnly === true;
@@ -113,7 +146,7 @@ export function summarize({ reportText, env, suiteExitCode }) {
     flaky: num(s.flaky),
     skipped: num(s.skipped),
   };
-  summary.tests = testsOf(doc.suites);
+  summary.tests = tests;
   return summary;
 }
 
@@ -148,9 +181,15 @@ function main(argv, env) {
     appendFileSync(env.GITHUB_OUTPUT, `flaky=${summary.stats?.flaky ?? 0}\nunexpected=${summary.stats?.unexpected ?? 0}\n`);
   }
 
-  console.log(`summary: ${summaryPath}`);
-  console.log(`report: ${summary.report}${summary.playwright ? ` (Playwright ${summary.playwright})` : ''}`);
-  console.log(`CI: ${summary.ci ? 'set' : 'not set'}; suite exit code: ${summary.suiteExitCode ?? 'unknown'}`);
+  say(`summary: ${summaryPath}`);
+  say(`report: ${summary.report}${summary.playwright ? ` (Playwright ${summary.playwright})` : ''}`);
+  say(`CI: ${summary.ci ? 'set' : 'not set'}; suite exit code: ${summary.suiteExitCode ?? 'unknown'}`);
+  const { install, build, suite } = summary.steps;
+  say(`steps: install ${install ?? 'unknown'}, build ${build ?? 'unknown'}, suite ${suite ?? 'unknown'}`);
+  if (summary.report === 'invalid') {
+    console.log(annotation('error', TITLE, `the Playwright JSON report ${reportPath} is invalid: ${summary.reportError}.`));
+    return 1;
+  }
   if (summary.report !== 'ok') {
     const msg = `the Playwright JSON report ${reportPath} is ${summary.report}.`;
     if (summary.suiteExitCode === 0) {
@@ -161,10 +200,10 @@ function main(argv, env) {
     return 0;
   }
   const retries = Object.entries(summary.retries).map(([p, n]) => `${p}=${n}`).join(' ');
-  console.log(`forbidOnly: ${summary.forbidOnly}, retries: ${retries}`);
+  say(`forbidOnly: ${summary.forbidOnly}, retries: ${retries}`);
   const { expected, unexpected, flaky, skipped, durationMs } = summary.stats;
-  console.log(`tests: ${expected} passed, ${unexpected} failed, ${flaky} flaky, ${skipped} skipped, in ${(durationMs / 1000).toFixed(1)} s`);
-  for (const t of summary.tests) console.log(`  ${t.status} (${t.attempts} attempt${t.attempts === 1 ? '' : 's'}, ${t.durationMs} ms) ${t.title}`);
+  say(`tests: ${expected} passed, ${unexpected} failed, ${flaky} flaky, ${skipped} skipped, in ${(durationMs / 1000).toFixed(1)} s`);
+  for (const t of summary.tests) say(`  ${t.status} (${t.attempts} attempt${t.attempts === 1 ? '' : 's'}, ${t.durationMs} ms) ${t.title}`);
 
   if (summary.ci) {
     const off = [];
