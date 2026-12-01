@@ -348,8 +348,9 @@ check. The same PR must update the pin:
 
    If the provenance does not name the zip's SHA-256, or the Playwright URL
    serves a different object (another ETag or generation, or a 200 of its
-   own with other bytes), stop: do not pin, and open an issue (the fallback
-   is a container image by digest, a decision of its own). The provenance's
+   own with other bytes), stop: do not pin, do not switch to another way of
+   getting the browser, and open an issue with what you saw; the Playwright
+   update waits for that decision. The provenance's
    DSSE signature cannot be verified: it names a Google Cloud KMS key whose
    public key is not published outside the bucket. So the provenance is the
    publisher's claim, not a second proof; record what it says.
