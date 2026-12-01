@@ -260,9 +260,15 @@ node "$gate/lock-entry-ages.mjs" --base origin/develop --head dependabot-<n>
 7. **Not covered by PR CI.** These run only in deploy workflows (push to
    `main`, with deploy permissions or secrets), so a green PR says nothing
    about them: `actions/upload-pages-artifact` and `actions/deploy-pages`
-   (`pages.yml`), `actions/upload-artifact` (`links.yml`) and `wrangler`
-   (`edge-proxy.yml`). For these, read the full diff between the old and new
-   SHA or version, including the built `dist/` of an action, before merging.
+   (`pages.yml`) and `wrangler` (`edge-proxy.yml`). For these, read the full
+   diff between the old and new SHA or version, including the built `dist/`
+   of an action, before merging. `actions/upload-artifact` does run on pull
+   requests (the `e2e` job of `ci.yml` on every PR, and `links.yml` on PRs
+   that touch a seed or the link verifier), with a read-only token and no
+   secrets, so a green PR shows it still uploads; read its diff all the same.
+   The `e2e` job also runs the end-to-end suite with a freshly downloaded
+   browser on every PR. It is not a required check yet: look at it, and at
+   its `e2e-summary-attempt-<n>` artifact, before merging.
 8. **CI.** `node-checks` and `rust-checks` are green, `rust-checks` actually
    built Rust for Cargo and Docker PRs, the advisory gate reports no new
    advisories (see "Dependency advisories" below) and the lockfile entry age
