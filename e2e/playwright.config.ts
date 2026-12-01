@@ -20,6 +20,14 @@ export default defineConfig({
   testDir,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // Off whatever the environment says. On GitHub Actions the default is on:
+  // the reports (public artifacts) would get the commit with its author's
+  // e-mail and up to 100 KB of the pull request's diff, and Playwright would
+  // run `git fetch` to get the base commit. scripts/e2e-exec.sh does not pass
+  // GITHUB_* on today, which is the only reason that does not happen now.
+  // This does not cover the pull request title and links Playwright also
+  // records when GITHUB_ACTIONS is set: keep GITHUB_* out of its environment.
+  captureGitInfo: { commit: false, diff: false },
   reporter: [
     ['list'],
     ['json', { outputFile: 'report/e2e.json' }],
