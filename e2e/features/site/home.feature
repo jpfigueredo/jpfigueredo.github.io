@@ -7,7 +7,7 @@ Feature: Home page
 
   Scenario: The home page shows its heading, project links and live thumbnails
     Given the visitor is on the home page
-    Then the page title mentions "Portfolio (failure probe)"
+    Then the page title mentions "Portfolio"
     And the main heading reads "João Pedro Figueredo"
     And there is a link "Ohara — View live" to "/projects/ohara"
     And there is a link "Kafka Viz — View live" to "/projects/kafka-viz"
