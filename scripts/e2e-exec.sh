@@ -46,6 +46,24 @@
 # while one installs them. The shared lock stays on the descriptor that
 # `playwright test` inherits, so a second run cannot replace the browsers
 # under a test that is using them.
+#   - Nothing this script starts while it holds the lock gets that
+#     descriptor (9>&-: curl, the hashing, the zip server, the installer,
+#     the test launch), and the zip server, the installer and the test launch get
+#     SIGKILL if this script dies (setpriv --pdeathsig; the installer's
+#     download child exits when its parent goes). So if this script is
+#     killed mid-install (SIGKILL, OOM), the lock goes with it and the next
+#     run reinstalls at once. Only its temporary download directory
+#     ($TMPDIR/e2e-browsers.*, up to ~140 MB) stays behind: no trap runs on
+#     SIGKILL.
+#   - What `playwright test` starts inherits the descriptor, and cannot be
+#     kept from it: bash cannot exec with the descriptor open for one process
+#     only, and Node cannot mark an inherited descriptor close-on-exec. So the
+#     headless shell and the `vite preview` web server hold the shared lock
+#     too. The headless shell exits when Playwright closes its pipe. If
+#     `playwright test` itself is killed and leaves `vite preview` running,
+#     that orphan keeps a shared lock: other runs still start (and fail on
+#     port 4173, as without this script), and a reinstall waits for it; stop
+#     the orphan (`fuser -v e2e/.browsers.lock` lists the holders).
 #
 # Environment. Every node, curl and bash this runs gets `env -i` and only:
 #   PATH, HOME                     always (PATH without node_modules/.bin and
@@ -70,7 +88,7 @@
 # any relative entry) before it looks up a single command, and hashes in
 # Node (scripts/e2e-verify.mjs) rather than with sha256sum.
 #
-# Only linux x64 is pinned. Needs node, curl and flock (util-linux).
+# Only linux x64 is pinned. Needs node, curl, flock and setpriv (util-linux).
 #
 # Usage: scripts/e2e-exec.sh [playwright test arguments...]
 set -euo pipefail
@@ -107,6 +125,9 @@ node_bin="$(command -v node)" || die "node is not on PATH (outside node_modules/
 curl_bin="$(command -v curl)" || die "curl is not on PATH."
 flock_bin="$(command -v flock)" || die "flock (util-linux) is not on PATH."
 bash_bin="$(command -v bash)" || die "bash is not on PATH."
+setpriv_bin="$(command -v setpriv)" || die "setpriv (util-linux) is not on PATH."
+# Prefix for what must not outlive this script: SIGKILL when it exits.
+die_with_me=("$setpriv_bin" --pdeathsig KILL --)
 
 # What the caller set that this script will not pass on.
 for name in $(compgen -e); do
@@ -162,7 +183,7 @@ for z in "${zips[@]}"; do
 done
 
 tree_digest() {
-  "${base_env[@]}" "$node_bin" "$verify" tree "$browsers_dir" "${install_dirs[@]}"
+  "${base_env[@]}" "$node_bin" "$verify" tree "$browsers_dir" "${install_dirs[@]}" 9>&-
 }
 
 # The install is reused only if e2e/.browsers holds exactly the install
@@ -225,7 +246,7 @@ download() {
           --proto '=https' --proto-redir '=https' --tlsv1.2 \
           --retry 3 --connect-timeout 30 --max-time 900 \
           --write-out '%{http_code} %{size_download} %{time_total} %{url_effective} %header{x-goog-generation}' \
-          --output "$out" "$url")"; then
+          --output "$out" "$url" 9>&-)"; then
       printf '%s\n' "$got"
       return 0
     fi
@@ -249,7 +270,7 @@ install_browsers() {
     got="$(download "$part" "$zpath" $urls)"
     read -r http_code size seconds final_url generation <<< "$got"
     echo "  HTTP $http_code, $size bytes in ${seconds}s from $final_url${generation:+ (object generation $generation)}"
-    actual="$("${base_env[@]}" "$node_bin" "$verify" sha256 "$part")"
+    actual="$("${base_env[@]}" "$node_bin" "$verify" sha256 "$part" 9>&-)"
     echo "  sha256 $actual"
     [ "$actual" = "$sha" ] \
       || die "SHA-256 mismatch for $zpath downloaded from $final_url: got $actual, e2e/browsers.sha256 pins $sha. Nothing was extracted and e2e/.browsers was not touched."
@@ -267,7 +288,7 @@ install_browsers() {
       got="$(download "$pfile" "the provenance of $zpath" "$purl")"
       read -r http_code size seconds final_url generation <<< "$got"
       echo "  HTTP $http_code, $size bytes in ${seconds}s from $final_url"
-      "${base_env[@]}" "$node_bin" "$verify" provenance "$pfile" "$sha" "$builder" "$keyid" \
+      "${base_env[@]}" "$node_bin" "$verify" provenance "$pfile" "$sha" "$builder" "$keyid" 9>&- \
         | sed 's/^/  /' \
         || die "the SLSA provenance of $zpath ($purl) does not match e2e/browsers.sha256 (above). Nothing was extracted and e2e/.browsers was not touched."
     done
@@ -279,8 +300,8 @@ install_browsers() {
   rm -rf -- "$browsers_dir"
   mkdir -p "$browsers_dir"
 
-  "${base_env[@]}" "$node_bin" "$repo_root/scripts/e2e-zip-server.mjs" \
-    "$work/zips" "$work/port" "$work/server.log" "${zip_paths[@]}" &
+  "${base_env[@]}" "${die_with_me[@]}" "$node_bin" "$repo_root/scripts/e2e-zip-server.mjs" \
+    "$work/zips" "$work/port" "$work/server.log" "${zip_paths[@]}" 9>&- &
   server_pid=$!
   local i
   for i in $(seq 1 100); do
@@ -296,7 +317,7 @@ install_browsers() {
 
   "${base_env[@]}" "PLAYWRIGHT_BROWSERS_PATH=$browsers_dir" \
     "PLAYWRIGHT_DOWNLOAD_HOST=$host" "PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST=$host" \
-    "$node_bin" "$playwright_cli" install chromium --only-shell \
+    "${die_with_me[@]}" "$node_bin" "$playwright_cli" install chromium --only-shell 9>&- \
     || die "playwright install failed (above)."
 
   stop_server || die "the local zip server exited with an error."
@@ -332,7 +353,7 @@ install_browsers() {
   # d. One launch: fails if the host lacks a shared library the headless
   # shell needs, and confirms the version.
   "${base_env[@]}" "PLAYWRIGHT_BROWSERS_PATH=$browsers_dir" \
-    "$node_bin" --input-type=module -e '
+    "${die_with_me[@]}" "$node_bin" --input-type=module -e '
       const [core, want] = process.argv.slice(1);
       const { chromium } = await import(core);
       const browser = await chromium.launch();
@@ -342,7 +363,7 @@ install_browsers() {
       if (version !== want) {
         console.error(`e2e-exec: error: the headless shell is ${version}, the pin is for ${want}.`);
         process.exit(1);
-      }' "$core_index" "$browser_version" \
+      }' "$core_index" "$browser_version" 9>&- \
     || die "the installed headless shell does not start on this host (above). Install the missing system libraries with the package manager; this script never runs --with-deps."
 
   # e. Stamp, written whole and then renamed.
@@ -356,7 +377,7 @@ install_browsers() {
 # Takes the lock on fd 9 in mode $1 (-s or -x), saying so if it has to wait.
 lock() {
   if ! "$flock_bin" -n "$1" 9; then
-    echo "e2e-exec: waiting for another e2e run (lock $lock_file)..."
+    echo "e2e-exec: waiting for another e2e run (lock $lock_file; fuser -v lists who holds it)..."
     "$flock_bin" -w 1800 "$1" 9 || die "gave up waiting 30 min for $lock_file."
   fi
 }
