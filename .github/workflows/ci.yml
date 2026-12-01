@@ -1016,8 +1016,9 @@ jobs:
     # Not a required check (yet): it runs on every PR, without a paths
     # filter, so its runs can be measured before it gates anything.
     #
-    # The whole job takes about 2 min (install, build, browser download and
-    # the suite). The cap is for a hung browser download: scripts/e2e-exec.sh
+    # The whole job took 48-73 s in its first runs (install ~21 s, build
+    # ~6 s, browser download and the suite ~12 s; a failed test is retried
+    # once). The cap is for a hung browser download: scripts/e2e-exec.sh
     # gives curl up to 15 min per attempt, with retries, before it gives up,
     # which could hold the runner for hours.
     timeout-minutes: 15
