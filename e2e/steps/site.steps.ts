@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type FrameLocator, type Page } from '@playwright/test';
 import { Given, Then } from './fixtures';
 
 Given('the visitor is on the home page', async ({ page }) => {
@@ -24,12 +24,26 @@ Then('there is a link {string} to {string}', async ({ page }, name: string, path
 // A thumbnail is the embedded app itself, in an iframe inside the project's
 // link. It loads only once the link is near the viewport, so the step scrolls
 // to it, as a visitor would.
+async function thumbnailIn(page: Page, link: string): Promise<FrameLocator> {
+  const card = page.getByRole('link', { name: link, exact: true });
+  await card.scrollIntoViewIfNeeded();
+  return card.locator('iframe').contentFrame();
+}
+
 Then(
-  'the thumbnail in the link {string} shows {string}',
-  async ({ page }, name: string, text: string) => {
-    const link = page.getByRole('link', { name, exact: true });
-    await link.scrollIntoViewIfNeeded();
-    const app = link.locator('iframe').contentFrame();
+  'the thumbnail in the link {string} shows the heading {string}',
+  async ({ page }, link: string, heading: string) => {
+    const app = await thumbnailIn(page, link);
+    await expect(app.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  },
+);
+
+// For an app whose title is not a heading element (Kafka Viz renders it in a
+// <div>), the text itself.
+Then(
+  'the thumbnail in the link {string} shows the text {string}',
+  async ({ page }, link: string, text: string) => {
+    const app = await thumbnailIn(page, link);
     await expect(app.getByText(text, { exact: true })).toBeVisible();
   },
 );

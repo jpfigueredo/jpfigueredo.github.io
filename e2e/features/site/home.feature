@@ -11,6 +11,6 @@ Feature: Home page
     And the main heading reads "João Pedro Figueredo"
     And there is a link "Ohara — View live" to "/projects/ohara"
     And there is a link "Kafka Viz — View live" to "/projects/kafka-viz"
-    And the thumbnail in the link "Ohara — View live" shows "Sistemas Distribuídos & Arquitetura de Software"
-    And the thumbnail in the link "Kafka Viz — View live" shows "Kafka Viz"
+    And the thumbnail in the link "Ohara — View live" shows the heading "Sistemas Distribuídos & Arquitetura de Software"
+    And the thumbnail in the link "Kafka Viz — View live" shows the text "Kafka Viz"
     And no script error was reported
