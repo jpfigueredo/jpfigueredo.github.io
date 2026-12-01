@@ -53,9 +53,18 @@
 #   "provenance" line) whose public key is not published anywhere outside the bucket that this
 #   repository could pin. So the provenance is the publisher's claim, read
 #   over the same TLS connection, not a second proof.
-#   Witness from another observer: none yet (nixpkgs is at 156.0.8078.4). The
-#   first run on a GitHub-hosted runner, another network, will be one, when
-#   the end-to-end CI job is added.
+#   Witness from another observer: none yet (nixpkgs is at 156.0.8078.4).
+#   Seen from another network, on another date: GitHub Actions run
+#   46739583575 (job 142972724499, the e2e job of ci.yml on a GitHub-hosted
+#   ubuntu-24.04 runner, image 20261129.29.1, 2026-12-01) downloaded the zip
+#   from the bucket URL above, 131851262 bytes, object generation
+#   1794440055755891, with the SHA-256 pinned below and a provenance that
+#   names it, and the installed tree hashed to
+#   53cb7aef1a217e5ff1aac746ed81d0b55a2e5111a55ed9aa3ce6984b5d62a6b3, the
+#   same as the local install. It is the same script doing the check, so it
+#   shows the bytes were not served only to the machine that pinned them and
+#   did not change between the two dates; it is not a second observer. Run
+#   logs expire; this note is the record.
 #
 # ffmpeg revision 1013, checked 2026-11-28 (2302701 bytes). There is no
 # second publisher: the three Playwright mirrors are all Microsoft's. Two were
