@@ -77,10 +77,13 @@
 # build downloaded, PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS), not the
 # npm_config_playwright_* copies that yarn makes of .npmrc/.yarnrc settings
 # (Playwright reads those too), not NODE_OPTIONS. The script warns when the
-# caller has any of them. The variables are set here, not passed through
-# turbo: turbo 2 (strict env mode) drops PLAYWRIGHT_* before the task runs,
-# which is what keeps a caller's download host out, and a passThroughEnv
-# would let it back in.
+# caller has any of them. The PLAYWRIGHT_* variables are set here, never
+# passed through turbo: turbo 2 (strict env mode) drops them before the task
+# runs, which is what keeps a caller's download host out. Under turbo, only
+# CI (one of turbo's built-in pass-throughs) and E2E_* (passThroughEnv of
+# the e2e task in turbo.json) reach this script; never add PLAYWRIGHT_* or
+# NODE_OPTIONS there. The names (not the values) of what goes on to
+# `playwright test` are printed before the run.
 #
 # PATH. Under yarn and turbo, PATH starts with node_modules/.bin, where any
 # installed package can put a bin named curl, flock, sed or anything else.
@@ -408,11 +411,14 @@ trap - EXIT
 # 3. The suite, with the same clean environment plus CI and E2E_*.
 test_env=("${base_env[@]}" "PLAYWRIGHT_BROWSERS_PATH=$browsers_dir")
 [ -z "${CI+set}" ] || test_env+=("CI=$CI")
+passed=()
+[ -z "${CI+set}" ] || passed+=(CI)
 for name in $(compgen -e); do
   case "$name" in
-    E2E_*) test_env+=("$name=${!name}") ;;
+    E2E_*) test_env+=("$name=${!name}"); passed+=("$name") ;;
   esac
 done
+echo "playwright test gets, besides PATH, HOME and PLAYWRIGHT_BROWSERS_PATH: ${passed[*]:-nothing else}"
 
 (cd -- "$repo_root" && "${base_env[@]}" "$bash_bin" scripts/compose-pages.sh)
 cd -- "$e2e_dir"
