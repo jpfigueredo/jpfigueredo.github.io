@@ -366,8 +366,10 @@ check. The same PR must update the pin:
    (`x86_64-linux`). If nixpkgs has this version, compare it with the
    installed tree after step 6 (as for ffmpeg below,
    `node scripts/e2e-verify.mjs nar e2e/.browsers/chromium_headless_shell-<revision> INSTALLATION_COMPLETE DEPENDENCIES_VALIDATED`).
-   If it does not, say so in `e2e/browsers.sha256`; the first run of the
-   end-to-end job on a GitHub-hosted runner is then the second observer.
+   If it does not, say so in `e2e/browsers.sha256`. Either way, record in
+   the pin's comment the run of the `e2e` job of this PR that downloaded the
+   new zip on a GitHub-hosted runner (run id, size, generation): another
+   network and another date, but the same script, so not a second observer.
 4. ffmpeg has one publisher (the three Playwright mirrors are all
    Microsoft's). Download it from two mirrors listed in the error and check
    that the hashes agree. Then look for the same revision in nixpkgs
