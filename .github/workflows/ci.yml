@@ -1098,7 +1098,7 @@ jobs:
         # E2E_SUMMARY_MIN_TESTS pass, or any is skipped or todo. Raise the
         # number when you add tests.
         env:
-          E2E_SUMMARY_MIN_TESTS: "15"
+          E2E_SUMMARY_MIN_TESTS: "21"
         run: |
           node --test --test-reporter=tap scripts/e2e-summary.test.mjs | tee "$RUNNER_TEMP/e2e-summary-tests.tap"
           TAP="$RUNNER_TEMP/e2e-summary-tests.tap"
