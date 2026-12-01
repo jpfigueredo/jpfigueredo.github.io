@@ -69,8 +69,17 @@ function originOf(url: string): string | null {
 // is no allowlist: an error the site logs on every load is a defect to fix in
 // the site, not noise to filter here. Warnings and other console levels are
 // not checked.
+//
+// A request the network guard blocks is reported here too, as a console.error
+// "net::ERR_BLOCKED_BY_CLIENT", so both guards fail together. That is
+// expected: the fix is to stop the request, not to filter the message.
+//
+// Before it checks, the teardown waits for one animation frame in every frame
+// of every page, so an error thrown by a timer or a frame callback that the
+// last step set off is caught too. An error that comes later than that (a
+// longer timer, a slow response) is not.
 export interface ScriptErrors {
-  /** What was reported so far, one line per error. */
+  /** What was reported so far, one line per error (a copy). */
   readonly list: readonly string[];
 }
 
@@ -79,9 +88,17 @@ function at(location: { url: string; line: number; column: number }): string {
   return location.url ? ` (${location.url}:${location.line + 1}:${location.column + 1})` : '';
 }
 
+// For a thrown value that is not an Error (`throw 'x'`, `Promise.reject()`),
+// Playwright gives an Error with no name and no stack whose message is
+// String(value): its type is not available, so the line says only that it was
+// not an Error.
 function describeWebError(webError: WebError): string {
   const error = webError.error();
-  return `uncaught ${error.name}: ${error.message}${at(webError.location())}`;
+  const what =
+    error.name === '' && !error.stack
+      ? `uncaught non-Error value: ${error.message}`
+      : `uncaught ${error.name}: ${error.message}`;
+  return `${what}${at(webError.location())}`;
 }
 
 function describeConsoleError(message: ConsoleMessage): string {
@@ -148,7 +165,26 @@ export const test = base.extend<{ networkGuard: void; scriptErrors: ScriptErrors
         if (message.type() === 'error') list.push(describeConsoleError(message));
       });
 
-      await use({ list });
+      // A copy on every read: a step cannot empty the list the teardown checks.
+      await use({
+        get list() {
+          return [...list];
+        },
+      });
+
+      // One animation frame in every frame of every page; in practice the
+      // timers already due run before it. A frame that is gone (or a page
+      // that closed) has nothing left to report.
+      await Promise.all(
+        context
+          .pages()
+          .flatMap((page) => page.frames())
+          .map((frame) =>
+            frame
+              .evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+              .catch(() => {}),
+          ),
+      );
 
       if (list.length > 0) {
         throw new Error(
