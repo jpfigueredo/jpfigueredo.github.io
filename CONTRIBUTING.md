@@ -267,8 +267,8 @@ node "$gate/lock-entry-ages.mjs" --base origin/develop --head dependabot-<n>
    that touch a seed or the link verifier), with a read-only token and no
    secrets, so a green PR shows it still uploads; read its diff all the same.
    The `e2e` job also runs the end-to-end suite with a freshly downloaded
-   browser on every PR. It is not a required check yet: look at it, and at
-   its `e2e-summary-attempt-<n>` artifact, before merging.
+   browser on every PR. It is not a required check yet: look at its
+   conclusion before merging (see "End-to-end results and artifacts" below).
 8. **CI.** `node-checks` and `rust-checks` are green, `rust-checks` actually
    built Rust for Cargo and Docker PRs, the advisory gate reports no new
    advisories (see "Dependency advisories" below) and the lockfile entry age
@@ -400,6 +400,29 @@ check. The same PR must update the pin:
 Push the edits to the Dependabot branch, or close it and open a `feature/*`
 PR with the update and the pin. `e2e/browsers.sha256` and `e2e/package.json`
 need a code owner's review.
+
+### End-to-end results and artifacts
+
+The `e2e` job of `ci.yml` uploads `e2e-summary-attempt-<n>` on every run
+and `e2e-traces-attempt-<n>` (traces, videos, screenshots, the HTML report)
+when a test failed, timed out or passed only on its retry. Anyone signed in
+to GitHub can download them.
+
+- **What to trust.** Both artifacts are written by the pull request's own
+  code, so they are that PR's claim. The fact is the job's conclusion as
+  GitHub records it (the check on the PR, or the jobs API).
+- **Opening a trace from a PR you did not write** (a fork, Dependabot, or
+  any PR you have not read): open the `trace.zip` in
+  https://trace.playwright.dev, or with `yarn playwright show-trace <file>`
+  from a checkout of `develop` (installed with `yarn install
+  --ignore-scripts`). Never run `show-report` or `show-trace` in the PR's
+  checkout: that runs the PR's `node_modules` and config. Do not open the
+  artifact's `report/html/index.html` directly either: it is a page the
+  PR's code wrote.
+- **Measuring the job** (for example, before making `e2e` a required
+  check): take conclusions, durations and attempts from the GitHub jobs
+  API, leave out runs from forks, and read `summary.json` only for detail,
+  never as the result.
 
 ## Dependency advisories
 
