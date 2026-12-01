@@ -1,4 +1,4 @@
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, ConsoleMessage, WebError } from '@playwright/test';
 import { createBdd, test as base } from 'playwright-bdd';
 
 // Network guard, an automatic fixture of every scenario. The suite runs
@@ -60,7 +60,35 @@ function originOf(url: string): string | null {
   }
 }
 
-export const test = base.extend<{ networkGuard: void }>({
+// Script error guard, the other automatic fixture of every scenario: an
+// uncaught exception (Playwright's `weberror`, an unhandled promise rejection
+// included) or a console.error, in any page of the context, iframes and
+// popups included, fails the scenario, with each message and where it came
+// from. A module that throws, or a chunk that fails to load, shows up here
+// even when the page still renders enough for the other steps to pass. There
+// is no allowlist: an error the site logs on every load is a defect to fix in
+// the site, not noise to filter here. Warnings and other console levels are
+// not checked.
+export interface ScriptErrors {
+  /** What was reported so far, one line per error. */
+  readonly list: readonly string[];
+}
+
+function at(location: { url: string; line: number; column: number }): string {
+  // 0-based in Playwright; 1-based like a browser's devtools.
+  return location.url ? ` (${location.url}:${location.line + 1}:${location.column + 1})` : '';
+}
+
+function describeWebError(webError: WebError): string {
+  const error = webError.error();
+  return `uncaught ${error.name}: ${error.message}${at(webError.location())}`;
+}
+
+function describeConsoleError(message: ConsoleMessage): string {
+  return `console.error: ${message.text()}${at(message.location())}`;
+}
+
+export const test = base.extend<{ networkGuard: void; scriptErrors: ScriptErrors }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern
   request: async ({}, _use) => {
     throw new Error(API_REQUEST_ERROR);
@@ -104,6 +132,28 @@ export const test = base.extend<{ networkGuard: void }>({
         throw new Error(
           `Network guard: blocked ${blocked.length} request(s) outside ${allowedOrigin}:\n` +
             blocked.map((entry) => `  ${entry}`).join('\n'),
+        );
+      }
+    },
+    { auto: true },
+  ],
+
+  scriptErrors: [
+    async ({ context }, use) => {
+      const list: string[] = [];
+      // On the context, not the page: popups are covered too, and a page's
+      // events include those of its iframes.
+      context.on('weberror', (webError) => list.push(describeWebError(webError)));
+      context.on('console', (message) => {
+        if (message.type() === 'error') list.push(describeConsoleError(message));
+      });
+
+      await use({ list });
+
+      if (list.length > 0) {
+        throw new Error(
+          `Script errors: ${list.length} uncaught exception(s) or console.error message(s):\n` +
+            list.map((entry) => `  ${entry}`).join('\n'),
         );
       }
     },
