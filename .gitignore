@@ -8,7 +8,10 @@ dist/
 .netlify/
 .turbo/
 .pages/
-# e2e: bddgen output and Playwright reports
+# e2e: bddgen output, Playwright reports and the browsers scripts/e2e-exec.sh
+# installs (PLAYWRIGHT_BROWSERS_PATH)
+e2e/.browsers/
+e2e/.browsers.lock
 e2e/.features-gen/
 e2e/report/
 e2e/test-results/

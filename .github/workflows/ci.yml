@@ -3,8 +3,10 @@
 #                a minimum age (7 days) for every new lockfile entry,
 #                a guard against copies of the Ohara seed or schema,
 #                typecheck, tests (incl. seed-vs-schema validation), a guard
-#                against an empty or skipped test suite, lint and build, and a
-#                check that the web build embeds the apps from its own origin.
+#                against an empty or skipped test suite, lint and build, a
+#                check that the web build embeds the apps from its own origin,
+#                and a check that e2e/browsers.sha256 pins the browser zips
+#                of the playwright-core in yarn.lock.
 #   rust-checks: cargo fmt, clippy and tests for services/rust-api (clippy
 #                and tests --locked to Cargo.lock), a guard against an empty
 #                or skipped Rust test suite, and a docker build + smoke run of
@@ -543,6 +545,56 @@ jobs:
       #
       # The checks below run even if an earlier one failed, so a single run
       # shows every failure. They are skipped only if install failed.
+
+      - name: Browser pin agrees (playwright-core, e2e/browsers.sha256)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # playwright-core decides which headless shell and ffmpeg builds the
+        # end-to-end suite installs, and e2e/browsers.sha256 pins the SHA-256
+        # of those zips (scripts/e2e-exec.sh checks them before extracting).
+        # A PR that updates Playwright (Dependabot's playwright group) changes
+        # yarn.lock but not the pin, so it fails here on purpose, with an
+        # annotation that says what to change (CONTRIBUTING.md, "Playwright
+        # upgrades"). Also fails if yarn.lock has more than one playwright-core.
+        # No download: it reads node_modules, yarn.lock and the pin. Exit 0
+        # counts only with exactly one "Result: PASS" line.
+        run: |
+          out="$RUNNER_TEMP/browser-pin.log"
+          rc=0
+          node scripts/check-browser-pin.mjs > "$out" 2>&1 || rc=$?
+          cat "$out"
+          [ "$rc" -eq 0 ] || exit "$rc"
+          passes="$(awk '$0 == "Result: PASS" { n++ } END { print n + 0 }' "$out")"
+          if [ "$passes" -ne 1 ]; then
+            echo "::error title=browser pin check::exit 0 with $passes \"Result: PASS\" lines (exactly 1 expected). Not a pass."
+            exit 2
+          fi
+
+      - name: Browser pin check tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # Unit tests of scripts/check-browser-pin.mjs (throwaway repositories
+        # in a temp dir, no network; one case reads this checkout, so it runs
+        # after install) and of scripts/e2e-verify.mjs (the provenance check
+        # and hashes of scripts/e2e-exec.sh; synthetic files, no network). Same rules as the gate self-tests: fails if any test
+        # fails, fewer than BROWSER_PIN_MIN_TESTS pass, or any is skipped or
+        # todo. Raise the number when you add tests.
+        env:
+          BROWSER_PIN_MIN_TESTS: "61"
+        run: |
+          node --test --test-reporter=tap scripts/check-browser-pin.test.mjs scripts/e2e-verify.test.mjs | tee "$RUNNER_TEMP/browser-pin-tests.tap"
+          TAP="$RUNNER_TEMP/browser-pin-tests.tap"
+          for k in pass fail skipped todo; do
+            if [ "$(grep -c "^# $k [0-9][0-9]*\$" "$TAP")" -ne 1 ]; then
+              echo "::error title=browser pin check tests::The TAP summary line '# $k N' must appear exactly once (a test that prints it could fake the count)."
+              exit 2
+            fi
+          done
+          count() { sed -n "s/^# $1 \([0-9][0-9]*\)$/\1/p" "$TAP"; }
+          pass="$(count pass)"; fail="$(count fail)"; skipped="$(count skipped)"; todo="$(count todo)"
+          echo "browser pin check tests: pass=${pass:-none} fail=${fail:-none} skipped=${skipped:-none} todo=${todo:-none} (minimum $BROWSER_PIN_MIN_TESTS)"
+          if [ -z "$pass" ] || [ "$pass" -lt "$BROWSER_PIN_MIN_TESTS" ] || [ "${fail:-1}" -ne 0 ] || [ "${skipped:-1}" -ne 0 ] || [ "${todo:-1}" -ne 0 ]; then
+            echo "::error title=browser pin check tests::Expected at least $BROWSER_PIN_MIN_TESTS passing tests and none failed, skipped or todo; got pass=${pass:-none} fail=${fail:-none} skipped=${skipped:-none} todo=${todo:-none}."
+            exit 1
+          fi
 
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
