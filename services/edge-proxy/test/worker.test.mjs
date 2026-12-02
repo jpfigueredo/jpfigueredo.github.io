@@ -33,33 +33,51 @@ assert.ok(compatibilityDate, 'compatibility_date not found in wrangler.toml');
 const SECURITY_HEADERS = {
   'strict-transport-security': 'max-age=31536000; includeSubDomains; preload',
   'x-content-type-options': 'nosniff',
-  'x-frame-options': 'SAMEORIGIN',
+  'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer-when-downgrade',
   'permissions-policy': 'geolocation=(), microphone=(), camera=()',
-  'content-security-policy': [
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "font-src 'self' data:",
-    "connect-src 'self' https:",
-    "frame-src 'self'",
-    "worker-src 'self' blob:",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "frame-ancestors 'self'",
-  ].join('; '),
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
 };
+// The one production origin allowed to read /api/ responses cross-origin.
+const SITE = 'https://jpfigueredo.github.io';
+// CORS headers a request from SITE gets back.
 const CORS_HEADERS = {
-  'access-control-allow-origin': '*',
+  'access-control-allow-origin': SITE,
   'access-control-allow-methods': 'GET,POST,HEAD,OPTIONS',
   'access-control-allow-headers': 'Authorization,Content-Type',
 };
+const FROM_SITE = { Origin: SITE };
+// Origins that must never get Access-Control-Allow-Origin in production.
+const REFUSED_ORIGINS = [
+  'https://evil.github.io',
+  'https://github.io',
+  'http://jpfigueredo.github.io',
+  'https://evil.jpfigueredo.github.io',
+  'https://jpfigueredo.github.io.evil.test',
+  'https://jpfigueredo.github.io:8443',
+  'https://JPFIGUEREDO.github.io',
+  'https://jpfigueredo.github.io/',
+  'null',
+  '*',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
 
 function assertHeaders(res, expected) {
   for (const [name, value] of Object.entries(expected)) {
     assert.equal(res.headers.get(name), value, `header ${name}`);
   }
+}
+// No CORS grant at all: no Access-Control-* header, and `Vary: Origin`.
+function assertNoCors(res) {
+  const cors = [...res.headers.keys()].filter((name) => name.startsWith('access-control-'));
+  assert.deepEqual(cors, [], 'no Access-Control-* header');
+  assertVaryOrigin(res);
+}
+// `Vary` lists Origin exactly once.
+function assertVaryOrigin(res) {
+  const tokens = (res.headers.get('vary') ?? '').split(',').map((t) => t.trim().toLowerCase());
+  assert.equal(tokens.filter((t) => t === 'origin').length, 1, `Vary: ${res.headers.get('vary')}`);
 }
 
 // Fake BFF (Miniflare `fetcher` outbound service: gets the exact Request the
@@ -77,6 +95,14 @@ async function fakeBff(req) {
   if (url.pathname === '/api/cors') {
     return new Response('c', {
       headers: { 'Access-Control-Allow-Origin': 'https://only.me', 'X-Frame-Options': 'DENY', 'Set-Cookie': 'a=1' },
+    });
+  }
+  if (url.pathname === '/api/vary') {
+    return new Response('v', { headers: { Vary: 'Accept-Encoding' } });
+  }
+  if (url.pathname === '/api/vary-origin') {
+    return new Response('v', {
+      headers: { Vary: 'Origin', 'Access-Control-Allow-Origin': 'https://evil.github.io', 'Access-Control-Allow-Credentials': 'true' },
     });
   }
   if (url.pathname === '/api/redirect') {
@@ -122,7 +148,9 @@ let outDir;
 let script;
 const instances = [];
 
-function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fakeBff }) {
+function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fakeBff }, vars = {}) {
+  const env = bffHost === undefined ? {} : { BFF_HOST: { type: 'text', value: bffHost } };
+  for (const [name, value] of Object.entries(vars)) env[name] = { type: 'text', value };
   const mf = new Miniflare({
     handleStructuredLogs: (log) => logs.push(log),
     workers: [
@@ -131,7 +159,7 @@ function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fake
           name: 'edge-proxy',
           compatibilityDate,
           manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: script } } },
-          env: bffHost === undefined ? {} : { BFF_HOST: { type: 'text', value: bffHost } },
+          env,
         },
         dev: { outboundService },
       },
@@ -142,10 +170,11 @@ function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fake
 }
 
 // One request; returns the response (body read) and what reached the BFF.
-async function call(mf, path, init = {}) {
+// `base` is the URL the Worker is served on (edge.test stands for production).
+async function call(mf, path, init = {}, base = 'http://edge.test') {
   upstream.length = 0;
   logs.length = 0;
-  const res = await mf.dispatchFetch(`http://edge.test${path}`, init);
+  const res = await mf.dispatchFetch(`${base}${path}`, init);
   const text = await res.text();
   return { res, text, upstream: [...upstream] };
 }
@@ -173,7 +202,7 @@ describe('outside /api/ (BFF_HOST set)', () => {
   });
 
   test('GET / answers locally with the security headers', async () => {
-    const { res, text, upstream } = await call(mf, '/');
+    const { res, text, upstream } = await call(mf, '/', { headers: FROM_SITE });
     assert.equal(res.status, 200);
     // Only /api/ requests are logged (nothing is waited for here, so this
     // only catches a log that arrives with the response).
@@ -202,13 +231,26 @@ describe('outside /api/ (BFF_HOST set)', () => {
   test('CORS preflight outside /api/ answers 204 with the CORS headers', async () => {
     const { res, text, upstream } = await call(mf, '/', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://a.test', 'Access-Control-Request-Method': 'POST' },
+      headers: { ...FROM_SITE, 'Access-Control-Request-Method': 'POST' },
     });
     assert.equal(res.status, 204);
     assert.equal(text, '');
     assertHeaders(res, CORS_HEADERS);
+    assertVaryOrigin(res);
     assert.deepEqual(upstream, []);
   });
+
+  for (const origin of ['https://evil.github.io', 'https://github.io']) {
+    test(`CORS preflight outside /api/ from ${origin} gets no CORS grant`, async () => {
+      const { res, upstream } = await call(mf, '/', {
+        method: 'OPTIONS',
+        headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' },
+      });
+      assert.equal(res.status, 204);
+      assertNoCors(res);
+      assert.deepEqual(upstream, []);
+    });
+  }
 
   for (const path of ['/api', '/apix', '/API/x']) {
     test(`${path} is not proxied (only the /api/ prefix is)`, async () => {
@@ -227,18 +269,18 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
   });
 
   test('GET keeps path and query, switches to https on BFF_HOST', async () => {
-    const { res, text, upstream } = await call(mf, '/api/echo?q=1&r=%C3%A7');
+    const { res, text, upstream } = await call(mf, '/api/health?q=1&r=%C3%A7');
     assert.equal(res.status, 200);
-    assert.deepEqual(JSON.parse(text), { path: '/api/echo?q=1&r=%C3%A7', method: 'GET', len: 0 });
+    assert.deepEqual(JSON.parse(text), { path: '/api/health?q=1&r=%C3%A7', method: 'GET', len: 0 });
     assert.equal(upstream.length, 1);
     assert.equal(upstream[0].method, 'GET');
-    assert.equal(upstream[0].url, 'https://bff.test/api/echo?q=1&r=%C3%A7');
+    assert.equal(upstream[0].url, 'https://bff.test/api/health?q=1&r=%C3%A7');
     assert.equal(res.headers.get('x-upstream'), 'bff');
     assert.equal(res.headers.get('content-type'), 'application/json');
   });
 
   test('logs method, path without query, status, reason and upstream time, and no credentials', async () => {
-    const { res } = await call(mf, `/api/echo?token=${MARK}456`, {
+    const { res } = await call(mf, `/api/kafka-viz/state?token=${MARK}456`, {
       method: 'POST',
       body: `${MARK}-BODY`,
       headers: {
@@ -250,7 +292,7 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
     });
     assert.equal(res.status, 200);
     const log = await apiLog();
-    assertApiLog(log, { method: 'POST', path: '/api/echo', status: 200, reason: 'ok' });
+    assertApiLog(log, { method: 'POST', path: '/api/kafka-viz/state', status: 200, reason: 'ok' });
     assert.equal(typeof log.upstream_ms, 'number');
     assert.ok(log.upstream_ms >= 0);
     await settleLogs();
@@ -273,7 +315,7 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
     assert.ok(!all.includes(MARK), `a marked value reached the log: ${all}`);
   });
 
-  for (const route of ['/api/health', '/api/echo', '/api/kafka-viz/state']) {
+  for (const route of ['/api/health', '/api/kafka-viz/state']) {
     test(`the BFF route ${route} is logged by name`, async () => {
       await call(mf, route);
       assertApiLog(await apiLog(), { method: 'GET', path: route, status: 200, reason: 'ok' });
@@ -281,8 +323,9 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
   }
 
   test('proxied response gets the CORS and security headers', async () => {
-    const { res } = await call(mf, '/api/echo');
+    const { res } = await call(mf, '/api/health', { headers: FROM_SITE });
     assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+    assertVaryOrigin(res);
   });
 
   test('non-ASCII path reaches the BFF percent-encoded', async () => {
@@ -291,7 +334,7 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
   });
 
   test('POST forwards body, Authorization, Content-Type and Cookie', async () => {
-    const { res, upstream } = await call(mf, '/api/echo', {
+    const { res, upstream } = await call(mf, '/api/items', {
       method: 'POST',
       body: '{"a":1}',
       headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json', Cookie: 'k=v' },
@@ -306,25 +349,34 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
   });
 
   test('POST streams a 1 MiB body whole', async () => {
-    const { res, text, upstream } = await call(mf, '/api/echo', { method: 'POST', body: 'x'.repeat(1024 * 1024) });
+    const { res, text, upstream } = await call(mf, '/api/items', { method: 'POST', body: 'x'.repeat(1024 * 1024) });
     assert.equal(res.status, 200);
     assert.equal(JSON.parse(text).len, 1024 * 1024);
     assert.equal(upstream[0].body.length, 1024 * 1024);
   });
 
   test('preflight under /api/ goes to the BFF and gets the CORS headers', async () => {
-    const { res, upstream } = await call(mf, '/api/echo', {
+    const { res, upstream } = await call(mf, '/api/items', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://a.test', 'Access-Control-Request-Method': 'POST' },
+      headers: { ...FROM_SITE, 'Access-Control-Request-Method': 'POST' },
     });
     assert.equal(upstream.length, 1);
     assert.equal(upstream[0].method, 'OPTIONS');
     assert.equal(res.status, 200);
     assertHeaders(res, CORS_HEADERS);
+    assertVaryOrigin(res);
+  });
+
+  test('preflight under /api/ from another origin gets no CORS grant', async () => {
+    const { res } = await call(mf, '/api/items', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.github.io', 'Access-Control-Request-Method': 'POST' },
+    });
+    assertNoCors(res);
   });
 
   test('BFF error status, status text and headers pass through', async () => {
-    const { res, text } = await call(mf, '/api/err');
+    const { res, text } = await call(mf, '/api/err', { headers: FROM_SITE });
     assert.equal(res.status, 503);
     assert.equal(res.statusText, 'Busy');
     assert.equal(res.headers.get('retry-after'), '5');
@@ -333,13 +385,13 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
   });
 
   test('BFF CORS and frame headers are overwritten, other headers kept', async () => {
-    const { res } = await call(mf, '/api/cors');
+    const { res } = await call(mf, '/api/cors', { headers: FROM_SITE });
     assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
     assert.equal(res.headers.get('set-cookie'), 'a=1');
   });
 
   test('HEAD is proxied', async () => {
-    const { res, text, upstream } = await call(mf, '/api/echo', { method: 'HEAD' });
+    const { res, text, upstream } = await call(mf, '/api/health', { method: 'HEAD' });
     assert.equal(res.status, 200);
     assert.equal(text, '');
     assert.equal(upstream.length, 1);
@@ -348,12 +400,17 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
 
   for (const method of ['PUT', 'DELETE', 'PATCH']) {
     test(`${method} gets 405 with Allow and never reaches the BFF`, async () => {
-      const { res, upstream } = await call(mf, '/api/echo', { method, body: method === 'DELETE' ? undefined : 'p' });
+      const { res, upstream } = await call(mf, '/api/health', {
+        method,
+        body: method === 'DELETE' ? undefined : 'p',
+        headers: FROM_SITE,
+      });
       assert.equal(res.status, 405);
       assert.equal(res.headers.get('allow'), 'GET, POST, HEAD, OPTIONS');
       assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+      assertVaryOrigin(res);
       assert.deepEqual(upstream, []);
-      assertApiLog(await apiLog(), { method, path: '/api/echo', status: 405, reason: 'bad_method', upstream_ms: null });
+      assertApiLog(await apiLog(), { method, path: '/api/health', status: 405, reason: 'bad_method', upstream_ms: null });
     });
   }
 
@@ -365,21 +422,173 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
   });
 });
 
+describe('CORS: one exact origin (BFF_HOST set)', () => {
+  let mf;
+  before(() => {
+    mf = startWorker('bff.test');
+  });
+
+  test(`${SITE} gets its own origin back, with Vary: Origin`, async () => {
+    const { res, upstream } = await call(mf, '/api/health', { headers: FROM_SITE });
+    assert.equal(res.status, 200);
+    assertHeaders(res, CORS_HEADERS);
+    assertVaryOrigin(res);
+    assert.equal(res.headers.get('access-control-allow-credentials'), null);
+    assert.equal(upstream.length, 1);
+  });
+
+  for (const origin of REFUSED_ORIGINS) {
+    test(`${origin} gets no CORS grant (the request is still proxied)`, async () => {
+      const { res, upstream } = await call(mf, '/api/health', { headers: { Origin: origin } });
+      assert.equal(res.status, 200);
+      assertNoCors(res);
+      assert.equal(upstream.length, 1);
+    });
+  }
+
+  test('no Origin header: no CORS grant, Vary: Origin', async () => {
+    const { res } = await call(mf, '/api/health');
+    assertNoCors(res);
+  });
+
+  test('every Access-Control-* header from the BFF is dropped', async () => {
+    const { res } = await call(mf, '/api/vary-origin', { headers: { Origin: 'https://evil.github.io' } });
+    assertNoCors(res);
+  });
+
+  test('Vary from the BFF is kept and Origin is added once', async () => {
+    const { res } = await call(mf, '/api/vary', { headers: FROM_SITE });
+    assert.equal(res.headers.get('vary'), 'Accept-Encoding, Origin');
+    const again = await call(mf, '/api/vary-origin', { headers: FROM_SITE });
+    assert.equal(again.res.headers.get('vary'), 'Origin');
+    assertHeaders(again.res, CORS_HEADERS);
+  });
+
+  test('an error answered by the edge (405) follows the same rule', async () => {
+    const { res } = await call(mf, '/api/health', { method: 'PUT', body: 'p', headers: { Origin: 'https://github.io' } });
+    assert.equal(res.status, 405);
+    assertNoCors(res);
+  });
+
+  test('the localhost flag does nothing on a non-loopback host (production)', async () => {
+    const dev = startWorker('bff.test', undefined, { DEV_ALLOW_LOCALHOST_ORIGIN: 'true' });
+    for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173']) {
+      const { res } = await call(dev, '/api/health', { headers: { Origin: origin } });
+      assertNoCors(res);
+    }
+  });
+});
+
+describe('CORS: localhost origins in local development (wrangler dev)', () => {
+  const LOCAL = 'http://localhost:8787';
+  let dev;
+  let noFlag;
+  before(() => {
+    dev = startWorker('bff.test', undefined, { DEV_ALLOW_LOCALHOST_ORIGIN: 'true' });
+    noFlag = startWorker('bff.test');
+  });
+
+  for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173', 'http://localhost']) {
+    test(`with the flag, ${origin} is allowed`, async () => {
+      const { res } = await call(dev, '/api/health', { headers: { Origin: origin } }, LOCAL);
+      assert.equal(res.headers.get('access-control-allow-origin'), origin);
+      assertVaryOrigin(res);
+    });
+  }
+
+  for (const origin of [
+    'https://localhost:5173',
+    'http://localhost.evil.test:5173',
+    'http://evil.test',
+    'http://localhost:5173/',
+    'https://evil.github.io',
+  ]) {
+    test(`with the flag, ${origin} is still refused`, async () => {
+      const { res } = await call(dev, '/api/health', { headers: { Origin: origin } }, LOCAL);
+      assertNoCors(res);
+    });
+  }
+
+  test(`with the flag, ${SITE} is still allowed`, async () => {
+    const { res } = await call(dev, '/api/health', { headers: FROM_SITE }, LOCAL);
+    assertHeaders(res, CORS_HEADERS);
+  });
+
+  test('without the flag, localhost is refused', async () => {
+    const { res } = await call(noFlag, '/api/health', { headers: { Origin: 'http://localhost:5173' } }, LOCAL);
+    assertNoCors(res);
+  });
+
+  for (const value of ['1', 'TRUE', 'yes', '']) {
+    test(`the flag must be exactly "true" (${JSON.stringify(value)} is off)`, async () => {
+      const other = startWorker('bff.test', undefined, { DEV_ALLOW_LOCALHOST_ORIGIN: value });
+      const { res } = await call(other, '/api/health', { headers: { Origin: 'http://localhost:5173' } }, LOCAL);
+      assertNoCors(res);
+    });
+  }
+});
+
+describe('/api/echo is not served (BFF_HOST set)', () => {
+  let mf;
+  before(() => {
+    mf = startWorker('bff.test');
+  });
+
+  for (const path of ['/api/echo', '/api/echo?q=1', '/api/echo/', '/api/ECHO', '/api/Echo/', '/api/x/../echo', '/api/%65cho']) {
+    test(`GET ${path} answers 404 and never reaches the BFF`, async () => {
+      const { res, text, upstream } = await call(mf, path, { headers: FROM_SITE });
+      assert.equal(res.status, 404);
+      assert.equal(text, 'not found');
+      assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+      assertVaryOrigin(res);
+      assert.deepEqual(upstream, []);
+      assertApiLog(await apiLog(), { method: 'GET', path: '/api/:other', status: 404, reason: 'not_found', upstream_ms: null });
+    });
+  }
+
+  for (const method of ['POST', 'HEAD', 'OPTIONS']) {
+    test(`${method} /api/echo answers 404 and never reaches the BFF`, async () => {
+      const { res, upstream } = await call(mf, '/api/echo', { method, body: method === 'POST' ? 'x' : undefined });
+      assert.equal(res.status, 404);
+      assert.deepEqual(upstream, []);
+    });
+  }
+
+  test('PUT /api/echo answers 405 (method check first)', async () => {
+    const { res, upstream } = await call(mf, '/api/echo', { method: 'PUT', body: 'p' });
+    assert.equal(res.status, 405);
+    assert.deepEqual(upstream, []);
+  });
+
+  test('a path that only starts with echo is still proxied', async () => {
+    const { res, upstream } = await call(mf, '/api/echoes');
+    assert.equal(res.status, 200);
+    assert.equal(upstream.length, 1);
+  });
+
+  test('/api/echo answers 404 even without a BFF_HOST', async () => {
+    const bare = startWorker(undefined);
+    const { res, upstream } = await call(bare, '/api/echo');
+    assert.equal(res.status, 404);
+    assert.deepEqual(upstream, []);
+  });
+});
+
 describe('BFF down', () => {
   test('a dropped connection gives a 502 with reason upstream_error', async () => {
     const mf = startWorker('bff.test', { type: 'node-handler', handler: droppingBff });
-    const { res, text, upstream } = await call(mf, `/api/echo?token=${MARK}456`, {
+    const { res, text, upstream } = await call(mf, `/api/items?token=${MARK}456`, {
       method: 'POST',
       body: 'x',
-      headers: { Authorization: `Bearer ${MARK}123`, Cookie: `session=${MARK}789` },
+      headers: { ...FROM_SITE, Authorization: `Bearer ${MARK}123`, Cookie: `session=${MARK}789` },
     });
     assert.ok(upstream.length >= 1, 'the Worker tried the BFF');
-    assert.equal(upstream[0].url, `(dropped) bff.test/api/echo?token=${MARK}456`);
+    assert.equal(upstream[0].url, `(dropped) bff.test/api/items?token=${MARK}456`);
     assert.equal(res.status, 502);
     assert.equal(text, 'bad gateway');
     assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
     const log = await apiLog();
-    assertApiLog(log, { method: 'POST', path: '/api/echo', status: 502, reason: 'upstream_error' });
+    assertApiLog(log, { method: 'POST', path: '/api/:other', status: 502, reason: 'upstream_error' });
     assert.equal(typeof log.upstream_ms, 'number');
     // The error message (it can hold the upstream URL and query) is not logged.
     await settleLogs();
@@ -391,9 +600,9 @@ describe('BFF down', () => {
 describe('BFF_HOST with a port', () => {
   test('the port is kept', async () => {
     const mf = startWorker('bff.test:8443');
-    const { res, upstream } = await call(mf, '/api/echo?q=1');
+    const { res, upstream } = await call(mf, '/api/health?q=1');
     assert.equal(res.status, 200);
-    assert.equal(upstream[0].url, 'https://bff.test:8443/api/echo?q=1');
+    assert.equal(upstream[0].url, 'https://bff.test:8443/api/health?q=1');
   });
 });
 
@@ -416,14 +625,14 @@ for (const [label, bffHost] of [
     });
 
     test('/api/ answers 503 without calling the BFF', async () => {
-      const { res, text, upstream } = await call(mf, '/api/echo?q=1');
+      const { res, text, upstream } = await call(mf, '/api/health?q=1', { headers: FROM_SITE });
       assert.equal(res.status, 503);
       assert.equal(text, 'upstream not configured');
       assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
       assert.deepEqual(upstream, []);
       assertApiLog(await apiLog(), {
         method: 'GET',
-        path: '/api/echo',
+        path: '/api/health',
         status: 503,
         reason: 'upstream_not_configured',
         upstream_ms: null,
