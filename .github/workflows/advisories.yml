@@ -59,12 +59,45 @@ jobs:
         # run (OSV unreachable or a bad answer, a lockfile entry that fails
         # validation): NOT a clean result, re-run before reading anything
         # into it.
+        #
+        # Runs the gate the way ci.yml runs it (see the comments of its
+        # "Dependency advisories" step for the reasons):
+        #   - clean environment: `env -i` with only PATH (git), HOME (git's
+        #     global config) and GITHUB_STEP_SUMMARY (the report); no
+        #     NODE_OPTIONS, TLS, CA, proxy or GIT_* variables of the job;
+        #   - stdout to a file in a new directory under $RUNNER_TEMP, printed
+        #     with `cat` when the gate ends (writes to a pipe are async and
+        #     process.exit() can drop the tail); a failing `cat` is exit 2;
+        #   - positive proof: exit 0 is a pass only if that output has
+        #     exactly one line "Result: PASS", else exit 2. Any other exit
+        #     code is passed through.
+        # The same wrapper is inline in ci.yml: a change to one belongs in
+        # the other.
         run: |
           git log -1 --format='develop: %H %s' HEAD
-          node --version
-          sha256sum scripts/advisory-gate.mjs
-          code=0
-          node scripts/advisory-gate.mjs --mode absolute --head HEAD || code=$?
+          sha256sum scripts/advisory-gate.mjs scripts/lib/lockfile-grammar.mjs scripts/lib/gate-report.mjs
+          if ! gate_dir="$(mktemp -d "${RUNNER_TEMP:?}/advisory-gate.XXXXXX")"; then
+            echo "::error title=weekly advisories::Could not create a directory for the gate's output. Dependencies were NOT checked."
+            exit 2
+          fi
+          node_bin="$(command -v node)"
+          echo "$node_bin $("$node_bin" --version)"
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}" \
+            "$node_bin" scripts/advisory-gate.mjs --mode absolute --head HEAD > "$gate_dir/output.log"
+          code=$?
+          set -e
+          if ! cat "$gate_dir/output.log"; then
+            echo "::error title=weekly advisories::Could not print the gate's output, so the result is unknown. Dependencies were NOT checked; re-run the workflow."
+            exit 2
+          fi
+          if [ "$code" -eq 0 ]; then
+            passes="$(awk '$0 == "Result: PASS" { n++ } END { print n + 0 }' "$gate_dir/output.log")"
+            if [ "$passes" -ne 1 ]; then
+              echo "::error title=weekly advisories::The gate exited 0 but printed $passes \"Result: PASS\" lines (exactly 1 expected), so it did not prove it checked anything. Not a pass."
+              exit 2
+            fi
+          fi
           case "$code" in
             0) echo "Result: no advisories outside the allowlist." ;;
             1) echo "::error title=weekly advisories::Policy failure (exit 1): advisories not accepted by the allowlist or allowlist problems. See the job summary (critical and high first)." ;;

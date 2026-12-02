@@ -419,9 +419,10 @@ needs no token and installs nothing.
   only when their gate files are byte-identical to develop's (a hotfix
   branched from `main` does not have them and fails): promote `develop`
   first.
-- **How CI runs both gates:** with a clean environment (`env -i` with only
-  `PATH`, `HOME` and `GITHUB_STEP_SUMMARY`, so `NODE_OPTIONS`, TLS, CA and
-  proxy variables of the job never reach them), and exit 0 counts as a pass
+- **How CI runs both gates** (the weekly run does the same for the advisory
+  gate): with a clean environment (`env -i` with only `PATH`, `HOME` and
+  `GITHUB_STEP_SUMMARY`, so `NODE_OPTIONS`, TLS, CA and proxy variables of
+  the job never reach them), and exit 0 counts as a pass
   only if the output has exactly one line `Result: PASS`. An exit 0 without
   it (e.g. a CLI guard that did not start the gate) is exit 2.
 - Both fail if an allowlist entry is invalid, expired, or further away than
