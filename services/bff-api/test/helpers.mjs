@@ -19,6 +19,13 @@ export async function withServer(app, fn) {
 
 // node:http instead of fetch: fetch may refuse or rewrite headers such as
 // Origin, and these tests must send them exactly.
+/** @typedef {{ method?: string, headers?: Record<string, string | string[]>, body?: string }} SendOptions */
+/**
+ * @param {string} baseUrl
+ * @param {string} path
+ * @param {SendOptions} [options]
+ * @returns {Promise<{ status: number | undefined, headers: import('node:http').IncomingHttpHeaders, text: string }>}
+ */
 export function send(baseUrl, path, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const req = request(new URL(path, baseUrl), { method, headers }, (res) => {

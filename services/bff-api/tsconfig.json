@@ -1,0 +1,30 @@
+{
+  // Type check of the plain JavaScript sources and tests (no build, no
+  // emit): `yarn lint`. Node 24 runtime, ES modules.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    // Not `strict`: express and cors ship no types (no @types packages in
+    // yarn.lock), and plain JS has no annotations, so noImplicitAny would
+    // flag every import and parameter. The rest of strict still applies.
+    "strict": false,
+    "noImplicitAny": false,
+    "strictNullChecks": true,
+    "strictBindCallApply": true,
+    "strictFunctionTypes": true,
+    "alwaysStrict": true,
+    "useUnknownInCatchVariables": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.js", "test/**/*.mjs"]
+}

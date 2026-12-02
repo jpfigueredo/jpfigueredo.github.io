@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { send, withServer } from './helpers.mjs';
 
+/** @type {Array<[string, string, import('./helpers.mjs').SendOptions]>} */
 const REQUESTS = [
   [
     'preflight (OPTIONS)',

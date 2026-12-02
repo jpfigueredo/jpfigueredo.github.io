@@ -82,6 +82,7 @@ const MULTI_BROKER = {
 };
 
 // [query, expected payload]: the front end reads this shape.
+/** @type {Array<[string, typeof SINGLE_BROKER]>} */
 const KAFKA_CASES = [
   ['', SINGLE_BROKER],
   ['?scenario=single-broker', SINGLE_BROKER],

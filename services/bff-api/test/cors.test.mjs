@@ -7,7 +7,8 @@ import { send, withNodeEnv, withServer } from './helpers.mjs';
 const PAGES = 'https://jpfigueredo.github.io';
 const DEV = 'http://localhost:5173';
 
-// Origins refused in every environment.
+// Origins refused in every environment (an array: two Origin headers).
+/** @type {Array<string | string[]>} */
 const ALWAYS_REFUSED = [
   'https://evil.github.io',
   'https://github.io',
@@ -40,6 +41,7 @@ const ALWAYS_REFUSED = [
 ];
 
 // [NODE_ENV, origins allowed, origins refused on top of ALWAYS_REFUSED]
+/** @type {Array<[string | undefined, string[], string[]]>} */
 const CASES = [
   ['production', [PAGES], [DEV, 'http://localhost:3000']],
   ['development', [PAGES, DEV, 'http://localhost:3000', 'http://localhost:1'], []],
@@ -48,9 +50,14 @@ const CASES = [
   ['test', [PAGES], [DEV]],
 ];
 
+/**
+ * @param {string | undefined} env
+ * @param {string | string[]} origin
+ */
 async function corsFor(env, origin, method = 'GET') {
   return withNodeEnv(env, () =>
     withServer(createApp({ env }), (base) => {
+      /** @type {Record<string, string | string[]>} */
       const headers = { Origin: origin };
       if (method === 'OPTIONS') headers['Access-Control-Request-Method'] = 'GET';
       return send(base, '/api/health', { method, headers });
