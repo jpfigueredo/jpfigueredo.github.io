@@ -103,6 +103,8 @@ export function NodeModal({
     if (nodeId !== undefined) dialogRef.current?.focus();
   }, [nodeId]);
 
+  // The exit targets set pointer-events: none, so the fading modal and scrim
+  // do not swallow a click on the page behind them (e.g. on another node).
   return (
     <AnimatePresence>
       {node ? (
@@ -110,8 +112,8 @@ export function NodeModal({
           className="scrim"
           onClick={onClose}
           initial={instant ? false : { opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          animate={{ opacity: 1, pointerEvents: 'auto' }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={instant ? INSTANT : undefined}
         >
           <motion.div
@@ -123,8 +125,8 @@ export function NodeModal({
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             initial={instant ? false : { scale: 0.94, y: 14, opacity: 0 }}
-            animate={{ scale: 1, y: 0, opacity: 1 }}
-            exit={{ scale: 0.96, opacity: 0 }}
+            animate={{ scale: 1, y: 0, opacity: 1, pointerEvents: 'auto' }}
+            exit={{ scale: 0.96, opacity: 0, pointerEvents: 'none' }}
             transition={instant ? INSTANT : { type: 'spring', stiffness: 320, damping: 28 }}
           >
             <button className="modal__close" onClick={onClose} aria-label="Fechar">

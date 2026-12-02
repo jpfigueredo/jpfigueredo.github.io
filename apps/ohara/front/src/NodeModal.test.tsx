@@ -94,4 +94,17 @@ describe('NodeModal accessibility', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(node).toHaveFocus();
   });
+
+  it('lets clicks through to the page while the closing animation runs', async () => {
+    openFromNode();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    // Still on screen, fading out, but no longer catching clicks meant for
+    // the node behind it.
+    await waitFor(() => {
+      const dialog = document.querySelector<HTMLElement>('.modal');
+      expect(dialog).not.toBeNull();
+      expect(dialog!.style.pointerEvents).toBe('none');
+      expect(dialog!.parentElement!.style.pointerEvents).toBe('none');
+    });
+  });
 });
