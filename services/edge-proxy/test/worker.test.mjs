@@ -370,6 +370,24 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
     assert.equal(upstream[0].headers.cookie, 'k=v');
   });
 
+  test('method-override headers never reach the BFF, in any case', async () => {
+    const { res, upstream } = await call(mf, '/api/health', {
+      headers: {
+        'X-HTTP-Method-Override': 'DELETE',
+        'x-http-method': 'PUT',
+        'X-METHOD-OVERRIDE': 'PATCH',
+        Authorization: 'Bearer t',
+      },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(upstream.length, 1);
+    assert.equal(upstream[0].method, 'GET');
+    for (const name of ['x-http-method-override', 'x-http-method', 'x-method-override']) {
+      assert.equal(upstream[0].headers[name], undefined, `${name} reached the BFF`);
+    }
+    assert.equal(upstream[0].headers.authorization, 'Bearer t');
+  });
+
   for (const route of ['/api/health', '/api/kafka-viz/state']) {
     test(`preflight on ${route} is answered by the edge, not proxied`, async () => {
       const { res, text, upstream } = await call(mf, route, {

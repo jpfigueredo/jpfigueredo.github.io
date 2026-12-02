@@ -128,6 +128,20 @@ function bffOrigin(bffHost: string | undefined): string | null {
   }
 }
 
+// Request headers that ask a server to run another method than the request
+// line's (Express method-override, ASP.NET and others read them). The edge
+// checked the request line's method, so the BFF never gets them. Headers
+// match names in any case.
+const METHOD_OVERRIDE_HEADERS = ['X-HTTP-Method-Override', 'X-HTTP-Method', 'X-Method-Override'];
+
+// The request sent to the BFF: the client's method, headers and body, without
+// the method-override headers.
+function upstreamRequest(target: URL, request: Request): Request {
+  const forwarded = new Request(target.toString(), request);
+  for (const name of METHOD_OVERRIDE_HEADERS) forwarded.headers.delete(name);
+  return forwarded;
+}
+
 function apiError(
   status: number,
   message: string,
@@ -198,7 +212,7 @@ export default {
       const started = Date.now();
       let proxied: Response;
       try {
-        proxied = await fetch(new Request(target.toString(), request));
+        proxied = await fetch(upstreamRequest(target, request));
       } catch {
         // fetch() rejected: the BFF could not be reached.
         logApi({ ...log, status: 502, reason: 'upstream_error', upstream_ms: Date.now() - started });
