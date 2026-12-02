@@ -196,8 +196,13 @@ export const StarfieldSVG: React.FC<{
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 
+    // The viewport size the stars were made for. Stars made for a bigger
+    // viewport get a negative depth, and so a negative gradient radius.
+    let builtFor: { w: number; h: number } | null = null;
+
     const resize = () => {
       const size = viewportSize();
+      builtFor = size;
       if (!size) {
         // No area to draw in: no stars until the viewport gets a size.
         starsRef.current = [];
@@ -225,9 +230,10 @@ export const StarfieldSVG: React.FC<{
         rafRef.current = requestAnimationFrame(draw);
         return;
       }
-      // The viewport got a size without a resize event: build the field now.
-      if (starsRef.current.length === 0) resize();
       const { w, h } = size;
+      // The size changed without a resize event (e.g. a hidden frame shown
+      // again): rebuild the field for the new size.
+      if (!builtFor || builtFor.w !== w || builtFor.h !== h) resize();
       ctx.clearRect(0, 0, w, h);
 
       // Draw constellations first (behind stars)
