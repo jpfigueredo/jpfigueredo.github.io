@@ -52,8 +52,9 @@ const MAX_OHARA_FRONT_SKIPPED = 0;
 const MIN_CONFIG_TESTS = 8;
 const MAX_CONFIG_SKIPPED = 0;
 
-// edge-proxy Worker tests, services/edge-proxy/test (31 tests on 2026-11-25).
-const MIN_EDGE_PROXY_TESTS = 31;
+// edge-proxy Worker tests, services/edge-proxy/test (127 tests on 2026-12-02:
+// CORS origins, the route allowlist and the response headers).
+const MIN_EDGE_PROXY_TESTS = 127;
 const MAX_EDGE_PROXY_SKIPPED = 0;
 
 const [turboDryPath, vitestReportPath, edgeProxyTapPath, configVitestReportPath] = process.argv.slice(2);
