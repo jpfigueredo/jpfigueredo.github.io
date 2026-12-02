@@ -69,7 +69,6 @@ export function createApp({ env = process.env.NODE_ENV, log = console.error } = 
   // Health
   app.get('/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0-beta.1' }));
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
-  app.get('/api/echo', (req, res) => res.json({ query: req.query }));
 
   // Kafka Viz simulated state
   app.get('/api/kafka-viz/state', (_req, res) => {
