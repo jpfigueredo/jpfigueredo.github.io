@@ -41,7 +41,8 @@ function ctaFor(s: Source): { label: string; href: string; kind: string } | null
     return { label: 'Ver na fonte', href: s.url, kind: 'retail' };
   }
   if (s.query) {
-    // sem tag de afiliado ainda — vem por config (ADR-0008)
+    // Plain search link with no affiliate tag: if one is added, it belongs in
+    // config, so the link and its tracking can change without a code change.
     return {
       label: 'Adquirir na Amazon',
       href: `https://www.amazon.com.br/s?k=${encodeURIComponent(s.query)}`,
