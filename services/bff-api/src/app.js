@@ -1,12 +1,70 @@
+import { STATUS_CODES } from 'node:http';
 import express from 'express';
 import cors from 'cors';
 
+// The only origin allowed in production: the GitHub Pages site. Compared as an
+// exact string, so no other *.github.io page (or github.io itself) gets in.
+export const PAGES_ORIGIN = 'https://jpfigueredo.github.io';
+// Local dev servers on any port, only when NODE_ENV is exactly `development`.
+// Anchored at both ends: http://evil.localhost:3000 and
+// https://notlocalhost:8443 do not match. No `g` flag (stateful test()).
+const DEV_ORIGIN = /^http:\/\/localhost:\d{1,5}$/;
+
+// Origins that get Access-Control-Allow-Origin back. Every other origin gets
+// no CORS header (the browser blocks the read). The cors package adds
+// `Vary: Origin` to every response, allowed or not.
+export function allowedOrigins(env) {
+  return env === 'development' ? [PAGES_ORIGIN, DEV_ORIGIN] : [PAGES_ORIGIN];
+}
+
+// On every response, including 404s and errors.
+function securityHeaders(_req, res, next) {
+  res.set('X-Content-Type-Options', 'nosniff');
+  next();
+}
+
+// JSON 404 that does not echo the path back.
+export function notFound(_req, res) {
+  res.status(404).json({ error: STATUS_CODES[404] });
+}
+
+// Error handler that never sends err.stack or err.message, whatever NODE_ENV
+// is (Express's default handler sends the stack outside production). 4xx are
+// logged as one line without a stack; 5xx are logged with the stack (server
+// log only). `log` gets one string per error.
+export function errorHandler(log = console.error) {
+  // Express tells error handlers apart by their four parameters.
+  return (err, req, res, _next) => {
+    const raw = err?.status ?? err?.statusCode;
+    const status = Number.isInteger(raw) && raw >= 400 && raw <= 599 ? raw : 500;
+    if (status < 500) {
+      // body-parser sets `type` (e.g. entity.parse.failed); never the message,
+      // it can quote the request body.
+      const type = typeof err?.type === 'string' ? err.type : 'client_error';
+      log(JSON.stringify({ status, type }));
+    } else {
+      log(err?.stack ?? String(err));
+    }
+    if (res.headersSent) {
+      // Too late for a clean answer: drop the connection.
+      req.socket.destroy();
+      return;
+    }
+    res.status(status).json({ error: STATUS_CODES[status] ?? 'Error' });
+  };
+}
+
 // Builds the Express app without listening, so tests can start it on a free
 // port. src/index.js listens on PORT.
-export function createApp() {
+//   env: NODE_ENV to apply (the dev origins are allowed only in development).
+//   log: where errors are logged (one string per error).
+export function createApp({ env = process.env.NODE_ENV, log = console.error } = {}) {
   const app = express();
-  app.use(cors({ origin: [/^https:\/\/(.*\.)?github\.io$/, /localhost:\d+$/] }));
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+  app.use(cors({ origin: allowedOrigins(env) }));
+  // No route reads a request body, so there is no express.json() here. A
+  // route that needs one mounts it itself: app.post(path, express.json(), ...).
 
   // Health
   app.get('/health', (_req, res) => res.json({ status: 'ok', version: '1.0.0-beta.1' }));
@@ -68,6 +126,9 @@ export function createApp() {
     const state = scenario === 'multi-broker' ? multiBroker : singleBroker;
     res.json(state);
   });
+
+  app.use(notFound);
+  app.use(errorHandler(log));
 
   return app;
 }

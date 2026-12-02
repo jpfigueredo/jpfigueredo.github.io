@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch src/index.js",
+    "dev": "NODE_ENV=development node --watch src/index.js",
     "build": "echo 'no build'",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.mjs",
+    "lint": "for f in src/*.js test/*.mjs; do node --check \"$f\" || exit 1; done"
   },
   "dependencies": {
     "cors": "^2.8.5",
