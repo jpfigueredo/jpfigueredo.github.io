@@ -39,8 +39,10 @@
 
 import { readFileSync } from 'node:fs';
 
-// Packages that must have a real `test` task in the turbo graph.
-const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy'];
+// Packages that must have a real `test` task in the turbo graph. web (site
+// component tests) has no minimum count here: that needs its own vitest report
+// in the CI step.
+const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy', 'web'];
 
 // @jpfig/ohara-front vitest suite (69 tests in 4 files on 2026-11-28; the
 // seed copy guard moved out of schema.test.ts to scripts/check-seed-copies.mjs).
