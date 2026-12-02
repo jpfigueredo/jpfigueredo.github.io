@@ -50,6 +50,16 @@ function createStar(width: number, height: number): Star {
   };
 }
 
+// The viewport size to draw in, or null when it has no area or is not a
+// finite number (0x0 in a hidden iframe or a background page). With no area a
+// star's depth, 1 - z / max(w, h), is 0 / 0 = NaN, and the canvas gradients
+// throw a TypeError on non-finite arguments.
+function viewportSize(): { w: number; h: number } | null {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
+}
+
 // Draw realistic star with spikes and glow (SVG-like quality on canvas)
 function drawRealisticStar(
   ctx: CanvasRenderingContext2D,
@@ -187,24 +197,37 @@ export const StarfieldSVG: React.FC<{
     if (!ctx) return;
 
     const resize = () => {
+      const size = viewportSize();
+      if (!size) {
+        // No area to draw in: no stars until the viewport gets a size.
+        starsRef.current = [];
+        return;
+      }
+      const { w, h } = size;
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      canvas.style.width = `${window.innerWidth}px`;
-      canvas.style.height = `${window.innerHeight}px`;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       // Recreate stars on resize
-      const count = Math.floor((window.innerWidth * window.innerHeight) / (1600 * 900) * density) || density / 2;
-      starsRef.current = Array.from({ length: Math.max(120, count) }, () => createStar(window.innerWidth, window.innerHeight));
+      const count = Math.floor((w * h) / (1600 * 900) * density) || density / 2;
+      starsRef.current = Array.from({ length: Math.max(120, count) }, () => createStar(w, h));
     };
 
     resize();
     window.addEventListener('resize', resize);
 
     const draw = (t: number) => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const size = viewportSize();
+      if (!size) {
+        rafRef.current = requestAnimationFrame(draw);
+        return;
+      }
+      // The viewport got a size without a resize event: build the field now.
+      if (starsRef.current.length === 0) resize();
+      const { w, h } = size;
       ctx.clearRect(0, 0, w, h);
 
       // Draw constellations first (behind stars)
