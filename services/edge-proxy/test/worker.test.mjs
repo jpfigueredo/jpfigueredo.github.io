@@ -150,6 +150,20 @@ function droppingBff(req) {
   req.socket.destroy();
 }
 
+// BFF as a plain Node HTTP handler (Miniflare `node-handler`): it sees the
+// request as the Worker sent it on the wire, body and framing headers
+// included. `fakeBff` gets a Request rebuilt by undici, which would hide a GET
+// body by dropping it on its own.
+function wireBff(req, res) {
+  let body = '';
+  req.setEncoding('latin1');
+  req.on('data', (chunk) => (body += chunk));
+  req.on('end', () => {
+    upstream.push({ method: req.method, url: req.url, headers: req.headers, body });
+    res.end('ok');
+  });
+}
+
 let outDir;
 let script;
 const instances = [];
@@ -186,9 +200,10 @@ async function call(mf, path, init = {}, base = 'http://edge.test') {
 }
 
 // One raw HTTP/1.1 GET, so the request-target reaches workerd exactly as
-// written (fetch() in Node would normalise it first). Returns the status and
-// what reached the BFF.
-async function rawGet(mf, target) {
+// written (fetch() in Node would normalise it first). `rest` is sent after the
+// fixed headers: more header lines, the blank line and a body (fetch() in
+// Node refuses a GET with a body). Returns the status and what reached the BFF.
+async function rawGet(mf, target, rest = '\r\n') {
   upstream.length = 0;
   logs.length = 0;
   const port = Number(new URL(await mf.ready).port);
@@ -199,7 +214,7 @@ async function rawGet(mf, target) {
     socket.on('data', (chunk) => (buf += chunk));
     socket.on('end', () => resolve(buf));
     socket.on('error', reject);
-    socket.write(`GET ${target} HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n\r\n`);
+    socket.write(`GET ${target} HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n${rest}`);
   });
   return { status: Number(reply.split('\r\n')[0].split(' ')[1]), upstream: [...upstream] };
 }
@@ -727,6 +742,30 @@ describe('handler called directly with non-standard method spellings', () => {
       assert.deepEqual(fetched, []);
       assert.equal(lines.length, 1);
       assertApiLog(JSON.parse(lines[0]), { method: 'OTHER', path: '/api/health', status: 405, reason: 'bad_method', upstream_ms: null });
+    });
+  }
+});
+
+// A GET with a body (a POST in disguise) reaches workerd and the Worker as
+// is; the edge sends the BFF a GET without it.
+describe('GET with a body (BFF_HOST set, BFF seen on the wire)', () => {
+  let mf;
+  before(() => {
+    mf = startWorker('bff.test', { type: 'node-handler', handler: wireBff });
+  });
+
+  for (const [label, rest] of [
+    ['Content-Length', 'Content-Type: application/json\r\nContent-Length: 7\r\n\r\n{"a":1}'],
+    ['chunked', 'Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{"a":1}\r\n0\r\n\r\n'],
+  ]) {
+    test(`a ${label} body is not sent to the BFF`, async () => {
+      const { status, upstream } = await rawGet(mf, '/api/health', rest);
+      assert.equal(status, 200);
+      assert.equal(upstream.length, 1);
+      assert.equal(upstream[0].method, 'GET');
+      assert.equal(upstream[0].body, '');
+      assert.equal(upstream[0].headers['transfer-encoding'], undefined);
+      assert.ok([undefined, '0'].includes(upstream[0].headers['content-length']), `content-length ${upstream[0].headers['content-length']}`);
     });
   }
 });

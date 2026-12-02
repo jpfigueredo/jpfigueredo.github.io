@@ -135,9 +135,13 @@ function bffOrigin(bffHost: string | undefined): string | null {
 const METHOD_OVERRIDE_HEADERS = ['X-HTTP-Method-Override', 'X-HTTP-Method', 'X-Method-Override'];
 
 // The request sent to the BFF: the client's method, headers and body, without
-// the method-override headers.
+// the method-override headers. GET and HEAD go without a body: workerd hands
+// the Worker a GET body and would forward it, a POST in disguise.
 function upstreamRequest(target: URL, request: Request): Request {
-  const forwarded = new Request(target.toString(), request);
+  const bodyless = request.method === 'GET' || request.method === 'HEAD';
+  const forwarded = bodyless
+    ? new Request(target.toString(), { method: request.method, headers: request.headers, redirect: request.redirect })
+    : new Request(target.toString(), request);
   for (const name of METHOD_OVERRIDE_HEADERS) forwarded.headers.delete(name);
   return forwarded;
 }
