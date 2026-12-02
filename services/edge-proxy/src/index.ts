@@ -20,9 +20,28 @@ function withSecurityHeaders(resp: Response): Response {
   return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
 }
 
-// Methods proxied under /api/ (OPTIONS is the CORS preflight). Anything else
-// gets a 405 and never reaches the BFF.
-const PROXY_METHODS = ['GET', 'POST', 'HEAD', 'OPTIONS'];
+// The BFF routes the edge proxies (services/bff-api), each with the methods
+// the BFF serves on it. Allowlist: any other /api/ path answers 404 here and
+// never reaches the BFF, whatever spelling the BFF's router would accept; a
+// method not listed for the route answers 405 (with Allow). OPTIONS on a
+// route is the CORS preflight: the edge answers it and does not proxy it.
+// Paths are compared with the path as the Worker parsed it (dot segments
+// resolved, percent-encoding kept), exactly. These are also the only paths
+// logged by name; any other is logged as API_OTHER, so no attacker-chosen
+// path text reaches the log. Add a route here when the BFF gets one that the
+// site calls.
+const API_ROUTES = new Map<string, readonly string[]>([
+  ['/api/health', ['GET', 'HEAD']],
+  ['/api/kafka-viz/state', ['GET', 'HEAD']]
+]);
+
+// Allow header of a route: its methods plus the preflight.
+function allowHeader(methods: readonly string[]): string {
+  return [...methods, 'OPTIONS'].join(', ');
+}
+
+// Access-Control-Allow-Methods: every method of every route, plus OPTIONS.
+const CORS_METHODS = [...new Set([...[...API_ROUTES.values()].flat(), 'OPTIONS'])].join(',');
 
 // Browser origins allowed to read responses cross-origin: exact match on
 // scheme, host and port. Any other origin gets no Access-Control-* header.
@@ -80,7 +99,7 @@ function setCors(headers: Headers, origin: string | null): void {
   }
   if (origin === null) return;
   headers.set('Access-Control-Allow-Origin', origin);
-  headers.set('Access-Control-Allow-Methods', PROXY_METHODS.join(','));
+  headers.set('Access-Control-Allow-Methods', CORS_METHODS);
   headers.set('Access-Control-Allow-Headers', 'Authorization,Content-Type');
 }
 
@@ -116,7 +135,7 @@ function apiError(status: number, message: string, origin: string | null, extra:
 // One log line per /api/ request. Allowlist: these fields are the only data
 // ever logged. Never add headers, cookies, IP, user agent, query string, body
 // or error messages (an upstream error can carry the URL and its query).
-type ApiReason = 'ok' | 'bad_method' | 'not_found' | 'upstream_not_configured' | 'upstream_error';
+type ApiReason = 'ok' | 'preflight' | 'bad_method' | 'not_found' | 'upstream_not_configured' | 'upstream_error';
 interface ApiLog {
   method: string; // request method, or OTHER if it is not a known one
   path: string; // URL path; logged only if it is in API_ROUTES
@@ -124,14 +143,7 @@ interface ApiLog {
   reason: ApiReason;
   upstream_ms: number | null; // time to the BFF response headers; null if not called
 }
-// The BFF routes the edge proxies (services/bff-api). Allowlist: any other
-// /api/ path answers 404 here and never reaches the BFF, whatever spelling
-// the BFF's router would accept. Compared with the path as the Worker parsed
-// it (dot segments resolved, percent-encoding kept), exactly. These are also
-// the only paths logged by name; any other is logged as API_OTHER, so no
-// attacker-chosen path text reaches the log. Add a route here when the BFF
-// gets one that the site calls.
-const API_ROUTES = new Set(['/api/health', '/api/kafka-viz/state']);
+// Paths outside API_ROUTES are logged as this.
 const API_OTHER = '/api/:other';
 const KNOWN_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'CONNECT', 'TRACE']);
 
@@ -153,13 +165,20 @@ export default {
 
     if (url.pathname.startsWith('/api/')) {
       const log = { method: request.method, path: url.pathname };
-      if (!PROXY_METHODS.includes(request.method)) {
-        logApi({ ...log, status: 405, reason: 'bad_method', upstream_ms: null });
-        return apiError(405, 'method not allowed', corsOrigin, { Allow: PROXY_METHODS.join(', ') });
-      }
-      if (!API_ROUTES.has(url.pathname)) {
+      const methods = API_ROUTES.get(url.pathname);
+      if (methods === undefined) {
         logApi({ ...log, status: 404, reason: 'not_found', upstream_ms: null });
         return apiError(404, 'not found', corsOrigin);
+      }
+      if (request.method === 'OPTIONS') {
+        logApi({ ...log, status: 204, reason: 'preflight', upstream_ms: null });
+        const headers = new Headers({ Allow: allowHeader(methods) });
+        setCors(headers, corsOrigin);
+        return withSecurityHeaders(new Response(null, { status: 204, headers }));
+      }
+      if (!methods.includes(request.method)) {
+        logApi({ ...log, status: 405, reason: 'bad_method', upstream_ms: null });
+        return apiError(405, 'method not allowed', corsOrigin, { Allow: allowHeader(methods) });
       }
       // Fail closed: no valid BFF_HOST, no request leaves the Worker.
       const origin = bffOrigin(env.BFF_HOST);

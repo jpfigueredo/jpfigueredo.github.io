@@ -44,7 +44,7 @@ const SITE = 'https://jpfigueredo.github.io';
 // CORS headers a request from SITE gets back.
 const CORS_HEADERS = {
   'access-control-allow-origin': SITE,
-  'access-control-allow-methods': 'GET,POST,HEAD,OPTIONS',
+  'access-control-allow-methods': 'GET,HEAD,OPTIONS',
   'access-control-allow-headers': 'Authorization,Content-Type',
 };
 const FROM_SITE = { Origin: SITE };
@@ -307,8 +307,6 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
 
   test('logs method, path without query, status, reason and upstream time, and no credentials', async () => {
     const { res } = await call(mf, `/api/kafka-viz/state?token=${MARK}456`, {
-      method: 'POST',
-      body: `${MARK}-BODY`,
       headers: {
         Authorization: `Bearer ${MARK}123`,
         Cookie: `session=${MARK}789`,
@@ -318,7 +316,7 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
     });
     assert.equal(res.status, 200);
     const log = await apiLog();
-    assertApiLog(log, { method: 'POST', path: '/api/kafka-viz/state', status: 200, reason: 'ok' });
+    assertApiLog(log, { method: 'GET', path: '/api/kafka-viz/state', status: 200, reason: 'ok' });
     assert.equal(typeof log.upstream_ms, 'number');
     assert.ok(log.upstream_ms >= 0);
     await settleLogs();
@@ -361,45 +359,40 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
     assert.deepEqual(upstream, []);
   });
 
-  test('POST forwards body, Authorization, Content-Type and Cookie', async () => {
+  test('GET forwards Authorization and Cookie', async () => {
     const { res, upstream } = await call(mf, '/api/kafka-viz/state', {
-      method: 'POST',
-      body: '{"a":1}',
-      headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json', Cookie: 'k=v' },
+      headers: { Authorization: 'Bearer t', Cookie: 'k=v' },
     });
     assert.equal(res.status, 200);
     assert.equal(upstream.length, 1);
-    assert.equal(upstream[0].method, 'POST');
-    assert.equal(upstream[0].body, '{"a":1}');
+    assert.equal(upstream[0].method, 'GET');
     assert.equal(upstream[0].headers.authorization, 'Bearer t');
-    assert.equal(upstream[0].headers['content-type'], 'application/json');
     assert.equal(upstream[0].headers.cookie, 'k=v');
   });
 
-  test('POST streams a 1 MiB body whole', async () => {
-    const { res, text, upstream } = await call(mf, '/api/kafka-viz/state', { method: 'POST', body: 'x'.repeat(1024 * 1024) });
-    assert.equal(res.status, 200);
-    assert.equal(JSON.parse(text).len, 1024 * 1024);
-    assert.equal(upstream[0].body.length, 1024 * 1024);
-  });
-
-  test('preflight under /api/ goes to the BFF and gets the CORS headers', async () => {
-    const { res, upstream } = await call(mf, '/api/kafka-viz/state', {
-      method: 'OPTIONS',
-      headers: { ...FROM_SITE, 'Access-Control-Request-Method': 'POST' },
+  for (const route of ['/api/health', '/api/kafka-viz/state']) {
+    test(`preflight on ${route} is answered by the edge, not proxied`, async () => {
+      const { res, text, upstream } = await call(mf, route, {
+        method: 'OPTIONS',
+        headers: { ...FROM_SITE, 'Access-Control-Request-Method': 'GET' },
+      });
+      assert.equal(res.status, 204);
+      assert.equal(text, '');
+      assert.deepEqual(upstream, []);
+      assert.equal(res.headers.get('allow'), 'GET, HEAD, OPTIONS');
+      assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+      assertVaryOrigin(res);
+      assertApiLog(await apiLog(), { method: 'OPTIONS', path: route, status: 204, reason: 'preflight', upstream_ms: null });
     });
-    assert.equal(upstream.length, 1);
-    assert.equal(upstream[0].method, 'OPTIONS');
-    assert.equal(res.status, 200);
-    assertHeaders(res, CORS_HEADERS);
-    assertVaryOrigin(res);
-  });
+  }
 
   test('preflight under /api/ from another origin gets no CORS grant', async () => {
-    const { res } = await call(mf, '/api/kafka-viz/state', {
+    const { res, upstream } = await call(mf, '/api/kafka-viz/state', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://evil.github.io', 'Access-Control-Request-Method': 'POST' },
+      headers: { Origin: 'https://evil.github.io', 'Access-Control-Request-Method': 'GET' },
     });
+    assert.equal(res.status, 204);
+    assert.deepEqual(upstream, []);
     assertNoCors(res);
   });
 
@@ -426,20 +419,29 @@ describe('proxy to the BFF (BFF_HOST set)', () => {
     assert.equal(upstream[0].method, 'HEAD');
   });
 
-  for (const method of ['PUT', 'DELETE', 'PATCH']) {
-    test(`${method} gets 405 with Allow and never reaches the BFF`, async () => {
-      const { res, upstream } = await call(mf, '/api/health', {
-        method,
-        body: method === 'DELETE' ? undefined : 'p',
-        headers: FROM_SITE,
+  // Both BFF routes are GET (and HEAD) only.
+  for (const route of ['/api/health', '/api/kafka-viz/state']) {
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'PROPFIND']) {
+      test(`${method} ${route} gets 405 with Allow and never reaches the BFF`, async () => {
+        const { res, upstream } = await call(mf, route, {
+          method,
+          body: method === 'DELETE' ? undefined : 'p',
+          headers: FROM_SITE,
+        });
+        assert.equal(res.status, 405);
+        assert.equal(res.headers.get('allow'), 'GET, HEAD, OPTIONS');
+        assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+        assertVaryOrigin(res);
+        assert.deepEqual(upstream, []);
+        assertApiLog(await apiLog(), {
+          method: method === 'PROPFIND' ? 'OTHER' : method,
+          path: route,
+          status: 405,
+          reason: 'bad_method',
+          upstream_ms: null,
+        });
       });
-      assert.equal(res.status, 405);
-      assert.equal(res.headers.get('allow'), 'GET, POST, HEAD, OPTIONS');
-      assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
-      assertVaryOrigin(res);
-      assert.deepEqual(upstream, []);
-      assertApiLog(await apiLog(), { method, path: '/api/health', status: 405, reason: 'bad_method', upstream_ms: null });
-    });
+    }
   }
 
   test('BFF redirect is returned, not followed', async () => {
@@ -622,19 +624,14 @@ describe('route allowlist (BFF_HOST set)', () => {
     assertApiLog(await apiLog(), { method: 'GET', path: '/api/:other', status: 404, reason: 'not_found', upstream_ms: null });
   });
 
-  for (const method of ['POST', 'HEAD', 'OPTIONS']) {
+  // An unknown path is 404 whatever the method (the path is checked first).
+  for (const method of ['POST', 'HEAD', 'OPTIONS', 'PUT']) {
     test(`${method} /api/echo answers 404 and never reaches the BFF`, async () => {
-      const { res, upstream } = await call(mf, '/api/echo', { method, body: method === 'POST' ? 'x' : undefined });
+      const { res, upstream } = await call(mf, '/api/echo', { method, body: ['POST', 'PUT'].includes(method) ? 'x' : undefined });
       assert.equal(res.status, 404);
       assert.deepEqual(upstream, []);
     });
   }
-
-  test('PUT /api/echo answers 405 (method check first)', async () => {
-    const { res, upstream } = await call(mf, '/api/echo', { method: 'PUT', body: 'p' });
-    assert.equal(res.status, 405);
-    assert.deepEqual(upstream, []);
-  });
 
   test('a path outside the routes answers 404 even without a BFF_HOST', async () => {
     const bare = startWorker(undefined);
@@ -648,8 +645,6 @@ describe('BFF down', () => {
   test('a dropped connection gives a 502 with reason upstream_error', async () => {
     const mf = startWorker('bff.test', { type: 'node-handler', handler: droppingBff });
     const { res, text, upstream } = await call(mf, `/api/kafka-viz/state?token=${MARK}456`, {
-      method: 'POST',
-      body: 'x',
       headers: { ...FROM_SITE, Authorization: `Bearer ${MARK}123`, Cookie: `session=${MARK}789` },
     });
     assert.ok(upstream.length >= 1, 'the Worker tried the BFF');
@@ -658,7 +653,7 @@ describe('BFF down', () => {
     assert.equal(text, 'bad gateway');
     assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
     const log = await apiLog();
-    assertApiLog(log, { method: 'POST', path: '/api/kafka-viz/state', status: 502, reason: 'upstream_error' });
+    assertApiLog(log, { method: 'GET', path: '/api/kafka-viz/state', status: 502, reason: 'upstream_error' });
     assert.equal(typeof log.upstream_ms, 'number');
     // The error message (it can hold the upstream URL and query) is not logged.
     await settleLogs();

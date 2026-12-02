@@ -30,8 +30,11 @@ deploy workflow (`.github/workflows/edge-proxy.yml`).
   `Access-Control-Allow-Origin`, with its own value. Every `Access-Control-*`
   header from the BFF is dropped, and every `/api/` response carries
   `Vary: Origin`.
-- Routes: only the exact paths in `API_ROUTES` reach the BFF. Any other `/api/`
-  path (`/api/echo` included, in any spelling) answers 404 at the edge.
+- Routes: only the exact paths in `API_ROUTES` reach the BFF, and only with
+  the methods listed there for each (today GET and HEAD). Any other `/api/`
+  path (`/api/echo` included, in any spelling) answers 404 at the edge; any
+  other method on a route answers 405 with `Allow`. OPTIONS on a route is the
+  CORS preflight: the edge answers 204 itself and does not proxy it.
 - Every response gets
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
   `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
