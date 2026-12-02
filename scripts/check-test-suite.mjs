@@ -42,9 +42,9 @@ import { readFileSync } from 'node:fs';
 // Packages that must have a real `test` task in the turbo graph.
 const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy'];
 
-// @jpfig/ohara-front vitest suite (82 tests in 5 files on 2026-12-01: node
-// modal keyboard and reduced-motion tests added).
-const MIN_OHARA_FRONT_TESTS = 82;
+// @jpfig/ohara-front vitest suite (88 tests in 6 files on 2026-12-02: node
+// modal keyboard, reduced-motion and default-motion tests added).
+const MIN_OHARA_FRONT_TESTS = 88;
 const MAX_OHARA_FRONT_SKIPPED = 0;
 
 // @jpfig/config vitest suite (8 tests in 1 file on 2026-11-28: iframe src by
