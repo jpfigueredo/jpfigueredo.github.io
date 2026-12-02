@@ -9,7 +9,7 @@
 //   host used here (`bff.test`) is never resolved.
 // - Every Miniflare instance is disposed in `after`, so no workerd process is
 //   left behind.
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -694,6 +694,41 @@ describe('route allowlist (BFF_HOST set)', () => {
     assert.equal(res.status, 404);
     assert.deepEqual(upstream, []);
   });
+});
+
+// workerd answers 501 to a method it does not know (lowercase `patch`, `FOO`)
+// before the Worker runs, so these call the bundled handler directly in Node,
+// as another runtime or a future workerd could. Node's Request upper-cases
+// only the standard methods, so `patch` and `FOO` reach the handler as
+// written and must still be refused by the route's allowlist.
+describe('handler called directly with non-standard method spellings', () => {
+  let worker;
+  const fetched = [];
+  const lines = [];
+  before(async () => {
+    worker = (await import(pathToFileURL(join(outDir, 'index.js')).href)).default;
+    mock.method(globalThis, 'fetch', async (req) => {
+      fetched.push(req.method);
+      return new Response('ok');
+    });
+    mock.method(console, 'log', (line) => lines.push(line));
+  });
+  after(() => mock.restoreAll());
+
+  for (const method of ['patch', 'Patch', 'propfind', 'FOO']) {
+    test(`${method} /api/health gets 405 and never reaches the BFF`, async () => {
+      fetched.length = 0;
+      lines.length = 0;
+      const req = new Request('https://edge.test/api/health', { method, headers: FROM_SITE });
+      assert.equal(req.method, method, 'the method reaches the handler as written');
+      const res = await worker.fetch(req, { BFF_HOST: 'bff.test' });
+      assert.equal(res.status, 405);
+      assert.equal(res.headers.get('allow'), 'GET, HEAD, OPTIONS');
+      assert.deepEqual(fetched, []);
+      assert.equal(lines.length, 1);
+      assertApiLog(JSON.parse(lines[0]), { method: 'OTHER', path: '/api/health', status: 405, reason: 'bad_method', upstream_ms: null });
+    });
+  }
 });
 
 describe('BFF down', () => {
