@@ -17,9 +17,14 @@ export function allowedOrigins(env) {
   return env === 'development' ? [PAGES_ORIGIN, DEV_ORIGIN] : [PAGES_ORIGIN];
 }
 
-// On every response, including 404s and errors.
+// Methods offered in a CORS preflight: the only routes are GET (and HEAD).
+const CORS_METHODS = ['GET', 'HEAD'];
+
+// On every response, including 404s and errors. The API serves only JSON, so
+// the CSP allows nothing to load and no page to frame it.
 function securityHeaders(_req, res, next) {
   res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   next();
 }
 
@@ -32,18 +37,45 @@ export function notFound(_req, res) {
 // is (Express's default handler sends the stack outside production). 4xx are
 // logged as one line without a stack; 5xx are logged with the stack (server
 // log only). `log` gets one string per error.
+// Logged instead when an error cannot be described (String(err) throws for an
+// object without a prototype, a getter can throw, the logger can fail).
+const UNDESCRIBED_ERROR = 'bff-api: error that could not be described';
+
+// The HTTP status for `err`: its own status if it is an integer in 400-599,
+// else 500. Reading it must not throw (a getter could).
+function statusOf(err) {
+  try {
+    const raw = err?.status ?? err?.statusCode;
+    return Number.isInteger(raw) && raw >= 400 && raw <= 599 ? raw : 500;
+  } catch {
+    return 500;
+  }
+}
+
+function describe(err, status) {
+  if (status < 500) {
+    // body-parser sets `type` (e.g. entity.parse.failed); never the message,
+    // it can quote the request body.
+    const type = typeof err?.type === 'string' ? err.type : 'client_error';
+    return JSON.stringify({ status, type });
+  }
+  return err?.stack ?? String(err);
+}
+
 export function errorHandler(log = console.error) {
   // Express tells error handlers apart by their four parameters.
   return (err, req, res, _next) => {
-    const raw = err?.status ?? err?.statusCode;
-    const status = Number.isInteger(raw) && raw >= 400 && raw <= 599 ? raw : 500;
-    if (status < 500) {
-      // body-parser sets `type` (e.g. entity.parse.failed); never the message,
-      // it can quote the request body.
-      const type = typeof err?.type === 'string' ? err.type : 'client_error';
-      log(JSON.stringify({ status, type }));
-    } else {
-      log(err?.stack ?? String(err));
+    const status = statusOf(err);
+    // Nothing in here may throw: Express would pass that error on to its
+    // default handler, which sends the stack outside production.
+    try {
+      log(describe(err, status));
+    } catch {
+      try {
+        log(UNDESCRIBED_ERROR);
+      } catch {
+        // The logger itself failed; the client still gets its answer.
+      }
     }
     if (res.headersSent) {
       // Too late for a clean answer: drop the connection.
@@ -62,7 +94,7 @@ export function createApp({ env = process.env.NODE_ENV, log = console.error } = 
   const app = express();
   app.disable('x-powered-by');
   app.use(securityHeaders);
-  app.use(cors({ origin: allowedOrigins(env) }));
+  app.use(cors({ origin: allowedOrigins(env), methods: CORS_METHODS }));
   // No route reads a request body, so there is no express.json() here. A
   // route that needs one mounts it itself: app.post(path, express.json(), ...).
 

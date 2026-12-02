@@ -24,6 +24,19 @@ const ALWAYS_REFUSED = [
   'http://localhost',
   'http://127.0.0.1:5173',
   'null',
+  // Case, trailing slash and an explicit default port: browsers never send
+  // these for the Pages site, and the comparison is exact.
+  'HTTPS://JPFIGUEREDO.GITHUB.IO',
+  'https://JPFIGUEREDO.github.io',
+  'https://jpfigueredo.github.io/',
+  'https://jpfigueredo.github.io:443',
+  'HTTP://LOCALHOST:5173',
+  'http://localhost:5173/',
+  // Two origins in one header (or two Origin headers, joined by Node).
+  'https://jpfigueredo.github.io, https://evil.github.io',
+  'https://evil.github.io, https://jpfigueredo.github.io',
+  ['https://jpfigueredo.github.io', 'https://evil.github.io'],
+  ['https://evil.github.io', 'https://jpfigueredo.github.io'],
 ];
 
 // [NODE_ENV, origins allowed, origins refused on top of ALWAYS_REFUSED]
@@ -59,7 +72,7 @@ for (const [env, allowed, refused] of CASES) {
   }
 
   for (const origin of [...ALWAYS_REFUSED, ...refused]) {
-    test(`${label}: ${origin} is refused (GET and preflight), with Vary: Origin`, async () => {
+    test(`${label}: ${JSON.stringify(origin)} is refused (GET and preflight), with Vary: Origin`, async () => {
       for (const method of ['GET', 'OPTIONS']) {
         const res = await corsFor(env, origin, method);
         assert.equal(res.headers['access-control-allow-origin'], undefined, method);
@@ -76,3 +89,13 @@ test('a request without Origin gets no Access-Control-Allow-Origin', async () =>
     assert.equal(res.headers['access-control-allow-origin'], undefined);
   });
 });
+
+// Only GET and HEAD routes exist: the preflight never offers other methods,
+// to an allowed origin or to a refused one.
+for (const origin of ['https://jpfigueredo.github.io', 'https://evil.github.io']) {
+  test(`preflight from ${origin} allows only GET and HEAD`, async () => {
+    const res = await corsFor('production', origin, 'OPTIONS');
+    assert.equal(res.status, 204);
+    assert.equal(res.headers['access-control-allow-methods'], 'GET,HEAD');
+  });
+}

@@ -31,6 +31,17 @@ function probeApp() {
     throw new Error('boom with a secret detail');
   });
   app.get('/teapot', (_req, _res, next) => next(Object.assign(new Error('odd'), { status: 302 })));
+  // Values that make String(err) or property reads throw.
+  app.get('/null-proto', (_req, _res, next) => next(Object.create(null)));
+  app.get('/getter', (_req, _res, next) =>
+    next(
+      Object.defineProperty({}, 'status', {
+        get() {
+          throw new Error('getter');
+        },
+      }),
+    ),
+  );
   app.use(appModule.notFound);
   app.use(appModule.errorHandler((line) => lines.push(line)));
   return { app, lines };
@@ -87,6 +98,32 @@ for (const env of ENVS) {
       assert.match(lines[0], STACK_FRAME);
     });
   });
+
+  test(`${label}: error handler survives errors it cannot describe`, async () => {
+    await withNodeEnv(env, async () => {
+      const { app, lines } = probeApp();
+      await withServer(app, async (base) => {
+        assertJsonError(await send(base, '/null-proto'), 500);
+        assertJsonError(await send(base, '/getter'), 500);
+      });
+      assert.equal(lines.length, 2);
+    });
+  });
+
+  test(`${label}: error handler still answers when the logger throws`, async () => {
+    await withNodeEnv(env, async () => {
+      const app = express();
+      app.get('/boom', () => {
+        throw new Error('boom');
+      });
+      app.use(
+        appModule.errorHandler(() => {
+          throw new Error('logger down');
+        }),
+      );
+      await withServer(app, async (base) => assertJsonError(await send(base, '/boom'), 500));
+    });
+  });
 }
 
 test('valid JSON still reaches a route that mounts express.json()', async () => {
@@ -96,4 +133,18 @@ test('valid JSON still reaches a route that mounts express.json()', async () => 
     assert.equal(res.status, 200);
     assert.deepEqual(JSON.parse(res.text), { a: 1 });
   });
+});
+
+test('after the headers are sent, the error handler drops the connection and writes nothing', () => {
+  const calls = [];
+  const req = { socket: { destroy: () => calls.push('destroy') } };
+  const res = {
+    headersSent: true,
+    status: () => calls.push('status') && res,
+    json: () => calls.push('json'),
+  };
+  const lines = [];
+  appModule.errorHandler((line) => lines.push(line))(new Error('late'), req, res, () => calls.push('next'));
+  assert.deepEqual(calls, ['destroy']);
+  assert.equal(lines.length, 1);
 });
