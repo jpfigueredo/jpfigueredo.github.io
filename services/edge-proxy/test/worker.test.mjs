@@ -154,7 +154,7 @@ let outDir;
 let script;
 const instances = [];
 
-function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fakeBff }, vars = {}) {
+function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fakeBff }, vars = {}, code = script) {
   const env = bffHost === undefined ? {} : { BFF_HOST: { type: 'text', value: bffHost } };
   for (const [name, value] of Object.entries(vars)) env[name] = { type: 'text', value };
   const mf = new Miniflare({
@@ -164,7 +164,7 @@ function startWorker(bffHost, outboundService = { type: 'fetcher', handler: fake
         config: {
           name: 'edge-proxy',
           compatibilityDate,
-          manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: script } } },
+          manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: code } } },
           env,
         },
         dev: { outboundService },
@@ -522,6 +522,42 @@ describe('CORS: one exact origin (BFF_HOST set)', () => {
   });
 });
 
+// Access-Control-Allow-Methods comes from the route that answers. Every real
+// route is GET and HEAD, so this block runs the deployed bundle with one more
+// route added to its table (test only), with other methods.
+describe('CORS: each route announces its own methods', () => {
+  const TABLE_START = 'var API_ROUTES = /* @__PURE__ */ new Map([';
+  let mf;
+  before(() => {
+    assert.equal(script.split(TABLE_START).length, 2, 'route table not found once in the bundle');
+    mf = startWorker('bff.test', undefined, {}, script.replace(TABLE_START, `${TABLE_START}["/api/test-write", ["POST", "PUT"]],`));
+  });
+
+  for (const [route, methods, allow] of [
+    ['/api/health', 'GET,HEAD,OPTIONS', 'GET, HEAD, OPTIONS'],
+    ['/api/kafka-viz/state', 'GET,HEAD,OPTIONS', 'GET, HEAD, OPTIONS'],
+    ['/api/test-write', 'POST,PUT,OPTIONS', 'POST, PUT, OPTIONS'],
+  ]) {
+    test(`the preflight on ${route} announces only ${methods}`, async () => {
+      const { res, upstream } = await call(mf, route, {
+        method: 'OPTIONS',
+        headers: { ...FROM_SITE, 'Access-Control-Request-Method': 'PUT' },
+      });
+      assert.equal(res.status, 204);
+      assert.deepEqual(upstream, []);
+      assert.equal(res.headers.get('access-control-allow-methods'), methods);
+      assert.equal(res.headers.get('allow'), allow);
+    });
+  }
+
+  test('a 405 on a GET route announces that route\'s methods', async () => {
+    const { res, upstream } = await call(mf, '/api/health', { method: 'PUT', body: 'p', headers: FROM_SITE });
+    assert.equal(res.status, 405);
+    assert.deepEqual(upstream, []);
+    assert.equal(res.headers.get('access-control-allow-methods'), 'GET,HEAD,OPTIONS');
+  });
+});
+
 describe('CORS: localhost origins in local development (wrangler dev)', () => {
   const LOCAL = 'http://localhost:8787';
   let dev;
@@ -618,7 +654,8 @@ describe('route allowlist (BFF_HOST set)', () => {
     const { res, text, upstream } = await call(mf, '/api/echo?q=1', { headers: FROM_SITE });
     assert.equal(res.status, 404);
     assert.equal(text, 'not found');
-    assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+    // Not a route, so no route's methods are announced.
+    assertHeaders(res, { ...CORS_HEADERS, 'access-control-allow-methods': 'OPTIONS', ...SECURITY_HEADERS });
     assertVaryOrigin(res);
     assert.deepEqual(upstream, []);
     assertApiLog(await apiLog(), { method: 'GET', path: '/api/:other', status: 404, reason: 'not_found', upstream_ms: null });

@@ -40,8 +40,8 @@ function allowHeader(methods: readonly string[]): string {
   return [...methods, 'OPTIONS'].join(', ');
 }
 
-// Access-Control-Allow-Methods: every method of every route, plus OPTIONS.
-const CORS_METHODS = [...new Set([...[...API_ROUTES.values()].flat(), 'OPTIONS'])].join(',');
+// Methods the Worker answers itself outside /api/ (the status text).
+const LOCAL_METHODS: readonly string[] = ['GET', 'HEAD'];
 
 // Browser origins allowed to read responses cross-origin: exact match on
 // scheme, host and port. Any other origin gets no Access-Control-* header.
@@ -84,8 +84,10 @@ function allowedOrigin(request: Request, env: EdgeEnv): string | null {
 // The edge owns CORS: every Access-Control-* header (from the BFF too) is
 // dropped, and only an allowed origin gets them back, with its own value.
 // `Vary: Origin` always, so a cache never serves one origin's answer to
-// another.
-function setCors(headers: Headers, origin: string | null): void {
+// another. Access-Control-Allow-Methods lists `methods` (the methods of the
+// route that answers, none for a path that is not a route) plus OPTIONS, so a
+// preflight never announces another route's methods.
+function setCors(headers: Headers, origin: string | null, methods: readonly string[]): void {
   for (const name of [...headers.keys()]) {
     if (name.startsWith('access-control-')) headers.delete(name);
   }
@@ -99,7 +101,7 @@ function setCors(headers: Headers, origin: string | null): void {
   }
   if (origin === null) return;
   headers.set('Access-Control-Allow-Origin', origin);
-  headers.set('Access-Control-Allow-Methods', CORS_METHODS);
+  headers.set('Access-Control-Allow-Methods', [...methods, 'OPTIONS'].join(','));
   headers.set('Access-Control-Allow-Headers', 'Authorization,Content-Type');
 }
 
@@ -126,9 +128,15 @@ function bffOrigin(bffHost: string | undefined): string | null {
   }
 }
 
-function apiError(status: number, message: string, origin: string | null, extra: Record<string, string> = {}): Response {
+function apiError(
+  status: number,
+  message: string,
+  origin: string | null,
+  methods: readonly string[],
+  extra: Record<string, string> = {}
+): Response {
   const headers = new Headers({ 'Content-Type': 'text/plain', ...extra });
-  setCors(headers, origin);
+  setCors(headers, origin, methods);
   return withSecurityHeaders(new Response(message, { status, headers }));
 }
 
@@ -168,23 +176,23 @@ export default {
       const methods = API_ROUTES.get(url.pathname);
       if (methods === undefined) {
         logApi({ ...log, status: 404, reason: 'not_found', upstream_ms: null });
-        return apiError(404, 'not found', corsOrigin);
+        return apiError(404, 'not found', corsOrigin, []);
       }
       if (request.method === 'OPTIONS') {
         logApi({ ...log, status: 204, reason: 'preflight', upstream_ms: null });
         const headers = new Headers({ Allow: allowHeader(methods) });
-        setCors(headers, corsOrigin);
+        setCors(headers, corsOrigin, methods);
         return withSecurityHeaders(new Response(null, { status: 204, headers }));
       }
       if (!methods.includes(request.method)) {
         logApi({ ...log, status: 405, reason: 'bad_method', upstream_ms: null });
-        return apiError(405, 'method not allowed', corsOrigin, { Allow: allowHeader(methods) });
+        return apiError(405, 'method not allowed', corsOrigin, methods, { Allow: allowHeader(methods) });
       }
       // Fail closed: no valid BFF_HOST, no request leaves the Worker.
       const origin = bffOrigin(env.BFF_HOST);
       if (origin === null) {
         logApi({ ...log, status: 503, reason: 'upstream_not_configured', upstream_ms: null });
-        return apiError(503, 'upstream not configured', corsOrigin);
+        return apiError(503, 'upstream not configured', corsOrigin, methods);
       }
       const target = new URL(url.pathname + url.search, origin);
       const started = Date.now();
@@ -194,18 +202,18 @@ export default {
       } catch {
         // fetch() rejected: the BFF could not be reached.
         logApi({ ...log, status: 502, reason: 'upstream_error', upstream_ms: Date.now() - started });
-        return apiError(502, 'bad gateway', corsOrigin);
+        return apiError(502, 'bad gateway', corsOrigin, methods);
       }
       const upstreamMs = Date.now() - started;
       const resp = new Response(proxied.body, proxied);
-      setCors(resp.headers, corsOrigin);
+      setCors(resp.headers, corsOrigin, methods);
       logApi({ ...log, status: resp.status, reason: 'ok', upstream_ms: upstreamMs });
       return withSecurityHeaders(resp);
     }
 
     if (request.method === 'OPTIONS') {
       const headers = new Headers();
-      setCors(headers, corsOrigin);
+      setCors(headers, corsOrigin, LOCAL_METHODS);
       return withSecurityHeaders(new Response(null, { status: 204, headers }));
     }
 
