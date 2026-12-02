@@ -94,5 +94,18 @@
     "exitFullscreen": "Sair da Tela Cheia",
     "enterFullscreen": "Tela Cheia",
     "email": "Email"
+  },
+  "status": {
+    "backHome": "Voltar para o início",
+    "notFound": {
+      "label": "Erro 404",
+      "title": "Página não encontrada",
+      "description": "Não há nada neste endereço. O link pode estar errado, ou a página pode ter mudado de lugar."
+    },
+    "error": {
+      "label": "Erro",
+      "title": "Algo deu errado",
+      "description": "Não foi possível mostrar esta página. Tente de novo, ou volte para o início."
+    }
   }
 }
