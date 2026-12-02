@@ -74,26 +74,14 @@ function setCors(headers: Headers, origin: string | null): void {
   if (vary === null) {
     headers.set('Vary', 'Origin');
   } else if (!vary.split(',').some((t) => ['origin', '*'].includes(t.trim().toLowerCase()))) {
+    // `*` already means "varies on everything" (RFC 9110, 12.5.5), so it is
+    // left alone instead of becoming `*, Origin`.
     headers.set('Vary', `${vary}, Origin`);
   }
   if (origin === null) return;
   headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Access-Control-Allow-Methods', PROXY_METHODS.join(','));
   headers.set('Access-Control-Allow-Headers', 'Authorization,Content-Type');
-}
-
-// BFF paths the edge answers 404 for and never proxies. Matched the way
-// Express 4 routes by default (any case, optional trailing slash), on the
-// path as sent and percent-decoded, so no spelling of it reaches the BFF.
-const BLOCKED_PATH = /^\/api\/echo\/?$/i;
-
-function isBlockedPath(pathname: string): boolean {
-  if (BLOCKED_PATH.test(pathname)) return true;
-  try {
-    return BLOCKED_PATH.test(decodeURIComponent(pathname));
-  } catch {
-    return false;
-  }
 }
 
 // BFF_HOST must be a lowercase host name, optionally with a port. Anything
@@ -136,9 +124,13 @@ interface ApiLog {
   reason: ApiReason;
   upstream_ms: number | null; // time to the BFF response headers; null if not called
 }
-// BFF routes logged by name. Any other /api/ path is logged as API_OTHER, so
-// no attacker-chosen path text reaches the log. Update this list when the BFF
-// gets a new route (services/bff-api).
+// The BFF routes the edge proxies (services/bff-api). Allowlist: any other
+// /api/ path answers 404 here and never reaches the BFF, whatever spelling
+// the BFF's router would accept. Compared with the path as the Worker parsed
+// it (dot segments resolved, percent-encoding kept), exactly. These are also
+// the only paths logged by name; any other is logged as API_OTHER, so no
+// attacker-chosen path text reaches the log. Add a route here when the BFF
+// gets one that the site calls.
 const API_ROUTES = new Set(['/api/health', '/api/kafka-viz/state']);
 const API_OTHER = '/api/:other';
 const KNOWN_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'CONNECT', 'TRACE']);
@@ -165,7 +157,7 @@ export default {
         logApi({ ...log, status: 405, reason: 'bad_method', upstream_ms: null });
         return apiError(405, 'method not allowed', corsOrigin, { Allow: PROXY_METHODS.join(', ') });
       }
-      if (isBlockedPath(url.pathname)) {
+      if (!API_ROUTES.has(url.pathname)) {
         logApi({ ...log, status: 404, reason: 'not_found', upstream_ms: null });
         return apiError(404, 'not found', corsOrigin);
       }
@@ -195,7 +187,7 @@ export default {
     if (request.method === 'OPTIONS') {
       const headers = new Headers();
       setCors(headers, corsOrigin);
-      return new Response(null, { status: 204, headers });
+      return withSecurityHeaders(new Response(null, { status: 204, headers }));
     }
 
     return withSecurityHeaders(new Response('edge-proxy ok', { status: 200 }));

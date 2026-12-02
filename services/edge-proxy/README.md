@@ -1,15 +1,17 @@
 # edge-proxy
 
-Cloudflare Worker in front of the BFF (`services/bff-api`). It proxies
-`/api/*` to `https://$BFF_HOST` and answers everything else itself.
+Cloudflare Worker in front of the BFF (`services/bff-api`). It proxies the
+BFF routes listed in `API_ROUTES` (`src/index.ts`) to `https://$BFF_HOST` and
+answers everything else itself.
 Settings and the reasons for each are in `wrangler.toml`; behaviour is covered
 by `test/worker.test.mjs`.
 
 ## Local development
 
 ```sh
+cd services/edge-proxy
 cp .dev.vars.example .dev.vars   # then edit .dev.vars
-yarn workspace edge-proxy dev    # wrangler dev, http://localhost:8787
+yarn dev                         # wrangler dev, http://localhost:8787
 ```
 
 `.dev.vars` is git-ignored and `wrangler deploy` does not upload it. Put local
@@ -28,9 +30,9 @@ deploy workflow (`.github/workflows/edge-proxy.yml`).
   `Access-Control-Allow-Origin`, with its own value. Every `Access-Control-*`
   header from the BFF is dropped, and every `/api/` response carries
   `Vary: Origin`.
-- `/api/echo` answers 404 and is never proxied.
-- Every `/api/` response (proxied or answered by the edge) and every non-OPTIONS
-  response outside `/api/` gets
+- Routes: only the exact paths in `API_ROUTES` reach the BFF. Any other `/api/`
+  path (`/api/echo` included, in any spelling) answers 404 at the edge.
+- Every response gets
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
   `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
 
