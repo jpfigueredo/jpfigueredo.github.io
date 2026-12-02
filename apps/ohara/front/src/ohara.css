@@ -418,4 +418,8 @@
   .node:hover .node__aura {
     animation: none;
   }
+  .trail-card,
+  .node__aura {
+    transition: none;
+  }
 }

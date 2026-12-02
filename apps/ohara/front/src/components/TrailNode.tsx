@@ -1,15 +1,17 @@
 import { motion } from 'framer-motion';
 import type { Positioned } from '../domain/graph';
+import { useReduceMotion } from '../motion';
 
 export function TrailNode({ p, onSelect }: { p: Positioned; onSelect: () => void }) {
   const { node, state } = p;
+  const reduce = useReduceMotion();
   return (
     <motion.button
       type="button"
       className={`node node--${state}`}
       onClick={onSelect}
       aria-label={`${node.label} (${node.year})`}
-      initial={{ opacity: 0, scale: 0.8 }}
+      initial={reduce ? false : { opacity: 0, scale: 0.8 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ type: 'spring', stiffness: 260, damping: 22 }}
       whileHover={{ y: -8 }}
