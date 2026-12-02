@@ -17,6 +17,11 @@ e2e/report/
 e2e/test-results/
 # wrangler 4 local state (wrangler dev keeps sqlite files in .wrangler/state/)
 .wrangler/
+# wrangler dev local variables and secrets (.dev.vars, .dev.vars.<env>); the
+# committed template is .dev.vars.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 yarn-error.log
 .yarn/cache
 .yarn/unplugged
