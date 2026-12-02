@@ -2,7 +2,7 @@ import { motion } from 'framer-motion';
 import type { Layout } from '../domain/graph';
 import type { TrailNode as TNode } from '../types';
 import { TrailNode } from './TrailNode';
-import { useReduceMotion } from '../motion';
+import { usePrefersInstantMotion } from '../motion';
 
 const PAD = 90;
 
@@ -15,7 +15,7 @@ export function TrailCanvas({
 }) {
   const w = layout.width + PAD * 2;
   const h = layout.height + PAD * 2;
-  const reduce = useReduceMotion();
+  const instant = usePrefersInstantMotion();
 
   return (
     <div className="canvas-scroll">
@@ -36,7 +36,7 @@ export function TrailCanvas({
                 d={`M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`}
                 fill="none"
                 className="edge"
-                initial={reduce ? false : { pathLength: 0, opacity: 0 }}
+                initial={instant ? false : { pathLength: 0, opacity: 0 }}
                 animate={{ pathLength: 1, opacity: 1 }}
                 transition={{ duration: 0.7, delay: Math.min(i * 0.05, 0.6), ease: 'easeInOut' }}
               />

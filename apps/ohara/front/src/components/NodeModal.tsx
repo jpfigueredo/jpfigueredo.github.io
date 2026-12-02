@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Trail, TrailNode, Source } from '../types';
 import { connections } from '../domain/graph';
-import { INSTANT, useReduceMotion } from '../motion';
+import { INSTANT, usePrefersInstantMotion } from '../motion';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -64,7 +64,7 @@ export function NodeModal({
 }) {
   const label = (id: string) => trail.nodes.find((n) => n.id === id)?.label ?? id;
   const conn = node ? connections(node.id, trail) : { references: [], referencedBy: [] };
-  const reduce = useReduceMotion();
+  const instant = usePrefersInstantMotion();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -109,10 +109,10 @@ export function NodeModal({
         <motion.div
           className="scrim"
           onClick={onClose}
-          initial={reduce ? false : { opacity: 0 }}
+          initial={instant ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={reduce ? INSTANT : undefined}
+          transition={instant ? INSTANT : undefined}
         >
           <motion.div
             ref={dialogRef}
@@ -122,10 +122,10 @@ export function NodeModal({
             aria-labelledby={titleId}
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            initial={reduce ? false : { scale: 0.94, y: 14, opacity: 0 }}
+            initial={instant ? false : { scale: 0.94, y: 14, opacity: 0 }}
             animate={{ scale: 1, y: 0, opacity: 1 }}
             exit={{ scale: 0.96, opacity: 0 }}
-            transition={reduce ? INSTANT : { type: 'spring', stiffness: 320, damping: 28 }}
+            transition={instant ? INSTANT : { type: 'spring', stiffness: 320, damping: 28 }}
           >
             <button className="modal__close" onClick={onClose} aria-label="Fechar">
               ✕
