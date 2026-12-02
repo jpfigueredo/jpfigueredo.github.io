@@ -58,8 +58,11 @@ When(
   },
 );
 
-// Strict locators: a second dialog on top of the first fails here too.
+// Exactly one dialog. A heading inside dialog(page) matches in any of them,
+// so without the count a second dialog stacked on the first, showing another
+// work, would pass here.
 Then('a dialog shows the work {string}', async ({ page }, title: string) => {
+  await expect(dialog(page)).toHaveCount(1);
   await expect(dialog(page).getByRole('heading', { name: title, exact: true })).toBeVisible();
 });
 
