@@ -40,7 +40,7 @@
 import { readFileSync } from 'node:fs';
 
 // Packages that must have a real `test` task in the turbo graph.
-const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy'];
+const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'bff-api', 'edge-proxy'];
 
 // @jpfig/ohara-front vitest suite (69 tests in 4 files on 2026-11-28; the
 // seed copy guard moved out of schema.test.ts to scripts/check-seed-copies.mjs).
