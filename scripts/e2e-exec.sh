@@ -77,10 +77,13 @@
 # build downloaded, PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS), not the
 # npm_config_playwright_* copies that yarn makes of .npmrc/.yarnrc settings
 # (Playwright reads those too), not NODE_OPTIONS. The script warns when the
-# caller has any of them. The variables are set here, not passed through
-# turbo: turbo 2 (strict env mode) drops PLAYWRIGHT_* before the task runs,
-# which is what keeps a caller's download host out, and a passThroughEnv
-# would let it back in.
+# caller has any of them. The PLAYWRIGHT_* variables are set here, never
+# passed through turbo: turbo 2 (strict env mode) drops them before the task
+# runs, which is what keeps a caller's download host out. Under turbo, only
+# CI (one of turbo's built-in pass-throughs) and E2E_* (passThroughEnv of
+# the e2e task in turbo.json) reach this script; never add PLAYWRIGHT_* or
+# NODE_OPTIONS there. The names (not the values) of what goes on to
+# `playwright test` are printed before the run.
 #
 # PATH. Under yarn and turbo, PATH starts with node_modules/.bin, where any
 # installed package can put a bin named curl, flock, sed or anything else.
@@ -166,9 +169,10 @@ while IFS= read -r line; do
     *) printf '%s\n' "$line" ;;
   esac
 done <<< "$pin_out"
-[ -n "${core_version:-}" ] && [ -n "${browser_version:-}" ] && [ -n "${playwright_cli:-}" ] \
-  && [ -n "${bddgen_cli:-}" ] && [ -n "${core_index:-}" ] && [ "${#zips[@]}" -gt 0 ] \
-  || die "scripts/check-browser-pin.mjs --entries printed an incomplete list."
+if [ -z "${core_version:-}" ] || [ -z "${browser_version:-}" ] || [ -z "${playwright_cli:-}" ] \
+  || [ -z "${bddgen_cli:-}" ] || [ -z "${core_index:-}" ] || [ "${#zips[@]}" -eq 0 ]; then
+  die "scripts/check-browser-pin.mjs --entries printed an incomplete list."
+fi
 
 # "playwright-core X", then "zip <sha256> <path> <dir>" per zip: what the
 # stamp must name to be reused.
@@ -210,7 +214,10 @@ installed_and_verified() {
   local want have
   want="$(sed -n '$s/^tree //p' "$stamp")"
   have="$(tree_digest)" || return 1
-  [ -n "$want" ] && [ "$want" = "$have" ] || { echo "e2e-exec: the installed browser files changed since they were installed (tree $have, stamp ${want:-none})." >&2; return 1; }
+  if [ -z "$want" ] || [ "$want" != "$have" ]; then
+    echo "e2e-exec: the installed browser files changed since they were installed (tree $have, stamp ${want:-none})." >&2
+    return 1
+  fi
   echo "browsers: installed from the checked zips, files unchanged (tree sha256 $have); not downloaded."
 }
 
@@ -303,8 +310,8 @@ install_browsers() {
   "${base_env[@]}" "${die_with_me[@]}" "$node_bin" "$repo_root/scripts/e2e-zip-server.mjs" \
     "$work/zips" "$work/port" "$work/server.log" "${zip_paths[@]}" 9>&- &
   server_pid=$!
-  local i
-  for i in $(seq 1 100); do
+  local _
+  for _ in $(seq 1 100); do
     [ -s "$work/port" ] && break
     [ -d "/proc/$server_pid" ] || die "the local zip server exited before listening."
     sleep 0.1
@@ -352,6 +359,7 @@ install_browsers() {
 
   # d. One launch: fails if the host lacks a shared library the headless
   # shell needs, and confirms the version.
+  # shellcheck disable=SC2016 # JavaScript in single quotes: ${version} is a template literal
   "${base_env[@]}" "PLAYWRIGHT_BROWSERS_PATH=$browsers_dir" \
     "${die_with_me[@]}" "$node_bin" --input-type=module -e '
       const [core, want] = process.argv.slice(1);
@@ -403,11 +411,14 @@ trap - EXIT
 # 3. The suite, with the same clean environment plus CI and E2E_*.
 test_env=("${base_env[@]}" "PLAYWRIGHT_BROWSERS_PATH=$browsers_dir")
 [ -z "${CI+set}" ] || test_env+=("CI=$CI")
+passed=()
+[ -z "${CI+set}" ] || passed+=(CI)
 for name in $(compgen -e); do
   case "$name" in
-    E2E_*) test_env+=("$name=${!name}") ;;
+    E2E_*) test_env+=("$name=${!name}"); passed+=("$name") ;;
   esac
 done
+echo "playwright test gets, besides PATH, HOME and PLAYWRIGHT_BROWSERS_PATH: ${passed[*]:-nothing else}"
 
 (cd -- "$repo_root" && "${base_env[@]}" "$bash_bin" scripts/compose-pages.sh)
 cd -- "$e2e_dir"

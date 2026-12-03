@@ -5,8 +5,9 @@
 #                typecheck, tests (incl. seed-vs-schema validation), a guard
 #                against an empty or skipped test suite, lint and build, a
 #                check that the web build embeds the apps from its own origin,
-#                and a check that e2e/browsers.sha256 pins the browser zips
-#                of the playwright-core in yarn.lock.
+#                a check that e2e/browsers.sha256 pins the browser zips of
+#                the playwright-core in yarn.lock, and shellcheck of
+#                scripts/*.sh.
 #   rust-checks: cargo fmt, clippy and tests for services/rust-api (clippy
 #                and tests --locked to Cargo.lock), a guard against an empty
 #                or skipped Rust test suite, and a docker build + smoke run of
@@ -15,13 +16,21 @@
 #                RUSTUP_TOOLCHAIN agree. It always reports a
 #                result (so it can be a required check), but only compiles
 #                when the PR touches Rust; otherwise it passes in seconds.
+#   e2e:         the end-to-end suite (e2e/) through scripts/e2e-exec.sh,
+#                with the browser downloaded and checked against
+#                e2e/browsers.sha256 on every run, and
+#                e2e/report/summary.json uploaded on every run (traces only
+#                for failed or flaky runs). Not a required check.
 #
 # Security model: a PR (including one from a fork) runs untrusted code here
 # (install, lint, tests). So this workflow:
 #   - triggers only on `pull_request` (never `pull_request_target`/`workflow_run`);
 #   - gets a read-only GITHUB_TOKEN, uses no secrets and no OIDC token;
 #   - does not persist git credentials after checkout;
-#   - restores and saves no cache (nothing a PR writes can reach another run);
+#   - restores and saves no cache (nothing a PR writes can reach another run;
+#     this includes the e2e browsers, downloaded again on every run);
+#   - treats every uploaded artifact as public (anyone signed in to GitHub
+#     can download the artifacts of a public repository);
 #   - installs with `--ignore-scripts` (no lifecycle scripts) and without
 #     `--frozen-lockfile`, then fails if the install changed yarn.lock in any
 #     way (so a missing, drifted or dead lockfile entry turns the PR red);
@@ -487,6 +496,34 @@ jobs:
             1.*) ;;
             *) echo "::error::yarn 1.x required (packageManager: yarn@1.22.22), got $(yarn --version)"; exit 1 ;;
           esac
+
+      - name: shellcheck scripts/*.sh
+        if: ${{ !cancelled() }}
+        # The shellcheck of the runner image, held to one version: another
+        # version can add or drop findings, so a new image fails here with a
+        # message instead of changing the result silently. When it does, set
+        # SHELLCHECK_VERSION to the new version and fix what it reports.
+        env:
+          SHELLCHECK_VERSION: "0.9.0"
+        run: |
+          if ! command -v shellcheck > /dev/null; then
+            echo "::error title=shellcheck::shellcheck is not on the runner image any more; install a pinned version in this step."
+            exit 1
+          fi
+          shellcheck --version
+          got="$(shellcheck --version | sed -n 's/^version: //p')"
+          if [ "$got" != "$SHELLCHECK_VERSION" ]; then
+            echo "::error title=shellcheck::the runner image has shellcheck ${got:-of unknown version}, this step expects $SHELLCHECK_VERSION. Set SHELLCHECK_VERSION in ci.yml to the new version and fix what it reports."
+            exit 1
+          fi
+          shopt -s nullglob
+          scripts=(scripts/*.sh)
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "::error title=shellcheck::no scripts/*.sh to check."
+            exit 1
+          fi
+          printf 'checking %s\n' "${scripts[@]}"
+          shellcheck "${scripts[@]}"
 
       - name: Check package.json files against yarn.lock
         if: ${{ !cancelled() }}
@@ -1001,3 +1038,157 @@ jobs:
         # the smoke test did not get far enough to start it, so a failing
         # `docker rm` is expected there and must not fail the job.
         run: docker rm -f rust-api-ci || true
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    # Not a required check (yet): it runs on every PR, without a paths
+    # filter, so its runs can be measured before it gates anything.
+    #
+    # The whole job took 48-73 s in its first runs (install ~21 s, build
+    # ~6 s, browser download and the suite ~12 s; a failed test is retried
+    # once). The cap is for a hung browser download: scripts/e2e-exec.sh
+    # gives curl up to 15 min per attempt, with retries, before it gives up,
+    # which could hold the runner for hours. 10 min is about ten times a
+    # normal run.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node (version from .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # No dependency cache, as in node-checks.
+          package-manager-cache: false
+
+      - name: Toolchain and host tools
+        id: toolchain
+        # scripts/e2e-exec.sh needs node, curl, flock and setpriv (util-linux)
+        # from the runner image; it fails with a message if one is missing,
+        # and this shows their versions in the log.
+        run: |
+          node --version
+          yarn --version
+          case "$(yarn --version)" in
+            1.*) ;;
+            *) echo "::error::yarn 1.x required (packageManager: yarn@1.22.22), got $(yarn --version)"; exit 1 ;;
+          esac
+          curl --version | sed -n '1p'
+          flock --version
+          setpriv --version
+          # e2e-exec.sh passes CI on to `playwright test` (forbidOnly and one
+          # retry); the summary step below checks it got there.
+          echo "CI=${CI-<unset>}"
+
+      # The checks below run even if an earlier one failed, so one run shows
+      # every failure, as in node-checks. (shellcheck of scripts/e2e-exec.sh
+      # is in node-checks, with the other scripts.)
+
+      - name: E2E summary tests
+        if: ${{ !cancelled() }}
+        # Unit tests of scripts/e2e-summary.mjs (synthetic Playwright reports
+        # in a temp dir, no network). Same rules as the gate self-tests in
+        # node-checks: fails if any test fails, fewer than
+        # E2E_SUMMARY_MIN_TESTS pass, or any is skipped or todo. Raise the
+        # number when you add tests.
+        env:
+          E2E_SUMMARY_MIN_TESTS: "21"
+        run: |
+          node --test --test-reporter=tap scripts/e2e-summary.test.mjs | tee "$RUNNER_TEMP/e2e-summary-tests.tap"
+          TAP="$RUNNER_TEMP/e2e-summary-tests.tap"
+          for k in pass fail skipped todo; do
+            if [ "$(grep -c "^# $k [0-9][0-9]*\$" "$TAP")" -ne 1 ]; then
+              echo "::error title=e2e summary tests::The TAP summary line '# $k N' must appear exactly once (a test that prints it could fake the count)."
+              exit 2
+            fi
+          done
+          count() { sed -n "s/^# $1 \([0-9][0-9]*\)$/\1/p" "$TAP"; }
+          pass="$(count pass)"; fail="$(count fail)"; skipped="$(count skipped)"; todo="$(count todo)"
+          echo "e2e summary tests: pass=${pass:-none} fail=${fail:-none} skipped=${skipped:-none} todo=${todo:-none} (minimum $E2E_SUMMARY_MIN_TESTS)"
+          if [ -z "$pass" ] || [ "$pass" -lt "$E2E_SUMMARY_MIN_TESTS" ] || [ "${fail:-1}" -ne 0 ] || [ "${skipped:-1}" -ne 0 ] || [ "${todo:-1}" -ne 0 ]; then
+            echo "::error title=e2e summary tests::Expected at least $E2E_SUMMARY_MIN_TESTS passing tests and none failed, skipped or todo; got pass=${pass:-none} fail=${fail:-none} skipped=${skipped:-none} todo=${todo:-none}."
+            exit 1
+          fi
+
+      - name: Install dependencies (no lifecycle scripts, lockfile must not change)
+        id: install
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        # Same install and lockfile check as node-checks (see there).
+        run: |
+          yarn install --ignore-scripts --non-interactive
+          git diff --exit-code -- yarn.lock
+
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # Everything the Pages deploy builds (minus rust-api), so the
+        # composed site the suite serves has every app, not only the ones
+        # e2e/package.json depends on.
+        run: yarn turbo run build --filter='!rust-api'
+
+      - name: E2E suite
+        id: suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # The same `e2e` task as locally: scripts/e2e-exec.sh downloads the
+        # pinned browser zips (no cache: every run downloads and checks them
+        # again, and the log shows size, time and SHA-256 of each), installs
+        # them from 127.0.0.1, launches the headless shell once (fails if the
+        # runner lacks a system library; never --with-deps), composes .pages
+        # and runs the suite. The exit code goes to the summary below.
+        run: |
+          rc=0
+          yarn turbo run e2e --filter=@jpfig/e2e || rc=$?
+          echo "exit-code=$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      - name: Summary (e2e/report/summary.json)
+        id: summary
+        if: ${{ always() }}
+        # Written on every run, also when the suite did not run or left no
+        # report, with the outcome of install, build and suite. Fails if CI
+        # did not reach Playwright (forbidOnly or retries off in the report),
+        # the suite exited 0 without a report, or a test status is unknown.
+        env:
+          SUITE_EXIT_CODE: ${{ steps.suite.outputs.exit-code }}
+          E2E_SUMMARY_INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          E2E_SUMMARY_BUILD_OUTCOME: ${{ steps.build.outcome }}
+          E2E_SUMMARY_SUITE_OUTCOME: ${{ steps.suite.outcome }}
+          E2E_SUMMARY_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/e2e-summary.mjs e2e/report/e2e.json e2e/report/summary.json --suite-exit-code "${SUITE_EXIT_CODE:-unknown}"
+
+      - name: Upload the summary (every run)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One per attempt, so a re-run keeps the first attempt's summary.
+          name: e2e-summary-attempt-${{ github.run_attempt }}
+          path: e2e/report/summary.json
+          if-no-files-found: error
+          # Counts, titles and durations only (see the script's header).
+          retention-days: 90
+
+      - name: Upload traces, videos and the HTML report (failed or flaky runs)
+        # Failed, timed out, or passed only on a retry (flaky).
+        if: ${{ always() && (steps.suite.outcome == 'failure' || steps.suite.outcome == 'cancelled' || (steps.summary.outputs.flaky != '' && steps.summary.outputs.flaky != '0')) }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-traces-attempt-${{ github.run_attempt }}
+          # Anyone signed in to GitHub can download the artifacts of this
+          # public repository. A Playwright trace keeps every request and
+          # response header (Authorization, Cookie, Set-Cookie), response
+          # bodies, screenshots and the test sources, so this job must stay
+          # without secrets and the suite must only talk to its own local
+          # server (the network guard in e2e/steps/fixtures.ts). The HTML
+          # report embeds the same traces.
+          path: |
+            e2e/test-results/
+            e2e/report/html/
+            e2e/report/e2e.json
+          if-no-files-found: ignore
+          retention-days: 7
