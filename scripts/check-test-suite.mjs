@@ -44,9 +44,9 @@ import { readFileSync } from 'node:fs';
 // in the CI step.
 const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy', 'web'];
 
-// @jpfig/ohara-front vitest suite (69 tests in 4 files on 2026-11-28; the
-// seed copy guard moved out of schema.test.ts to scripts/check-seed-copies.mjs).
-const MIN_OHARA_FRONT_TESTS = 69;
+// @jpfig/ohara-front vitest suite (88 tests in 6 files on 2026-12-02: node
+// modal keyboard, reduced-motion and default-motion tests added).
+const MIN_OHARA_FRONT_TESTS = 88;
 const MAX_OHARA_FRONT_SKIPPED = 0;
 
 // @jpfig/config vitest suite (8 tests in 1 file on 2026-11-28: iframe src by

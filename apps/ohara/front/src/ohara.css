@@ -280,6 +280,11 @@
   padding: 26px;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
 }
+/* The dialog takes focus when it opens (so it is announced and can be
+   scrolled with the keyboard); it is a container, not a control, so no ring. */
+.modal:focus {
+  outline: none;
+}
 .modal__close {
   position: absolute;
   top: 16px;
@@ -412,5 +417,9 @@
 @media (prefers-reduced-motion: reduce) {
   .node:hover .node__aura {
     animation: none;
+  }
+  .trail-card,
+  .node__aura {
+    transition: none;
   }
 }
