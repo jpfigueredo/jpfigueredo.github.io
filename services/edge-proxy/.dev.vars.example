@@ -1,0 +1,13 @@
+# Local variables for `wrangler dev`. Copy to .dev.vars (git-ignored) and edit
+# there. wrangler deploy never uploads .dev.vars; production values come from
+# the deploy workflow.
+
+# Host of the BFF the Worker proxies /api/ to. The placeholder makes /api/
+# answer 503 (the Worker refuses placeholder hosts).
+BFF_HOST=api.example.com
+
+# "true" lets http://localhost:<port>, http://127.0.0.1:<port> and
+# http://[::1]:<port> read /api/ responses (CORS). It only works while the
+# Worker itself runs on a loopback host (wrangler dev); anything other than
+# "true" turns it off.
+DEV_ALLOW_LOCALHOST_ORIGIN=false
