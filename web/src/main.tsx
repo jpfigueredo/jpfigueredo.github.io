@@ -7,6 +7,7 @@ import { PageContainer, NeonText } from '@jpfig/ui';
 import { apps as configApps, iframeSrc } from '@jpfig/config';
 import { StarfieldSVG } from './components/StarfieldSVG';
 import { LanguageSelector } from './components/LanguageSelector';
+import { NotFoundPage, RouteErrorPage } from './components/StatusPages';
 import './index.css';
 import './i18n/config';
 
@@ -603,12 +604,20 @@ const LegacyOharaRedirect = () => {
   return <Navigate to={{ pathname: '/projects/ohara', search, hash }} replace />;
 };
 
+// Every page sits under one pathless route, so its errorElement catches an
+// error from any of them. `*` matches only what no other route does.
 const router = createBrowserRouter([
-  { path: '/', element: <Home /> },
-  { path: '/projects/ohara', element: <OharaPage /> },
-  { path: '/projects/sw-timeline', element: <LegacyOharaRedirect /> },
-  { path: '/projects/kafka-viz', element: <KafkaVizPage /> },
-  { path: '/docs', element: <Docs /> }
+  {
+    errorElement: <RouteErrorPage />,
+    children: [
+      { path: '/', element: <Home /> },
+      { path: '/projects/ohara', element: <OharaPage /> },
+      { path: '/projects/sw-timeline', element: <LegacyOharaRedirect /> },
+      { path: '/projects/kafka-viz', element: <KafkaVizPage /> },
+      { path: '/docs', element: <Docs /> },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
 ]);
 
 createRoot(document.getElementById('root')!).render(
