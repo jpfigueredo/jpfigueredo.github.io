@@ -260,9 +260,15 @@ node "$gate/lock-entry-ages.mjs" --base origin/develop --head dependabot-<n>
 7. **Not covered by PR CI.** These run only in deploy workflows (push to
    `main`, with deploy permissions or secrets), so a green PR says nothing
    about them: `actions/upload-pages-artifact` and `actions/deploy-pages`
-   (`pages.yml`), `actions/upload-artifact` (`links.yml`) and `wrangler`
-   (`edge-proxy.yml`). For these, read the full diff between the old and new
-   SHA or version, including the built `dist/` of an action, before merging.
+   (`pages.yml`) and `wrangler` (`edge-proxy.yml`). For these, read the full
+   diff between the old and new SHA or version, including the built `dist/`
+   of an action, before merging. `actions/upload-artifact` does run on pull
+   requests (the `e2e` job of `ci.yml` on every PR, and `links.yml` on PRs
+   that touch a seed or the link verifier), with a read-only token and no
+   secrets, so a green PR shows it still uploads; read its diff all the same.
+   The `e2e` job also runs the end-to-end suite with a freshly downloaded
+   browser on every PR. It is not a required check yet: look at its
+   conclusion before merging (see "End-to-end results and artifacts" below).
 8. **CI.** `node-checks` and `rust-checks` are green, `rust-checks` actually
    built Rust for Cargo and Docker PRs, the advisory gate reports no new
    advisories (see "Dependency advisories" below) and the lockfile entry age
@@ -360,8 +366,10 @@ check. The same PR must update the pin:
    (`x86_64-linux`). If nixpkgs has this version, compare it with the
    installed tree after step 6 (as for ffmpeg below,
    `node scripts/e2e-verify.mjs nar e2e/.browsers/chromium_headless_shell-<revision> INSTALLATION_COMPLETE DEPENDENCIES_VALIDATED`).
-   If it does not, say so in `e2e/browsers.sha256`; the first run of the
-   end-to-end job on a GitHub-hosted runner is then the second observer.
+   If it does not, say so in `e2e/browsers.sha256`. Either way, record in
+   the pin's comment the run of the `e2e` job of this PR that downloaded the
+   new zip on a GitHub-hosted runner (run id, size, generation): another
+   network and another date, but the same script, so not a second observer.
 4. ffmpeg has one publisher (the three Playwright mirrors are all
    Microsoft's). Download it from two mirrors listed in the error and check
    that the hashes agree. Then look for the same revision in nixpkgs
@@ -393,6 +401,29 @@ Push the edits to the Dependabot branch, or close it and open a `feature/*`
 PR with the update and the pin. `e2e/browsers.sha256` and `e2e/package.json`
 need a code owner's review.
 
+### End-to-end results and artifacts
+
+The `e2e` job of `ci.yml` uploads `e2e-summary-attempt-<n>` on every run
+and `e2e-traces-attempt-<n>` (traces, videos, screenshots, the HTML report)
+when a test failed, timed out or passed only on its retry. Anyone signed in
+to GitHub can download them.
+
+- **What to trust.** Both artifacts are written by the pull request's own
+  code, so they are that PR's claim. The fact is the job's conclusion as
+  GitHub records it (the check on the PR, or the jobs API).
+- **Opening a trace from a PR you did not write** (a fork, Dependabot, or
+  any PR you have not read): open the `trace.zip` in
+  https://trace.playwright.dev, or with `yarn playwright show-trace <file>`
+  from a checkout of `develop` (installed with `yarn install
+  --ignore-scripts`). Never run `show-report` or `show-trace` in the PR's
+  checkout: that runs the PR's `node_modules` and config. Do not open the
+  artifact's `report/html/index.html` directly either: it is a page the
+  PR's code wrote.
+- **Measuring the job** (for example, before making `e2e` a required
+  check): take conclusions, durations and attempts from the GitHub jobs
+  API, leave out runs from forks, and read `summary.json` only for detail,
+  never as the result.
+
 ## Dependency advisories
 
 `scripts/advisory-gate.mjs` checks every version in `yarn.lock` and
@@ -419,9 +450,10 @@ needs no token and installs nothing.
   only when their gate files are byte-identical to develop's (a hotfix
   branched from `main` does not have them and fails): promote `develop`
   first.
-- **How CI runs both gates:** with a clean environment (`env -i` with only
-  `PATH`, `HOME` and `GITHUB_STEP_SUMMARY`, so `NODE_OPTIONS`, TLS, CA and
-  proxy variables of the job never reach them), and exit 0 counts as a pass
+- **How CI runs both gates** (the weekly run does the same for the advisory
+  gate): with a clean environment (`env -i` with only `PATH`, `HOME` and
+  `GITHUB_STEP_SUMMARY`, so `NODE_OPTIONS`, TLS, CA and proxy variables of
+  the job never reach them), and exit 0 counts as a pass
   only if the output has exactly one line `Result: PASS`. An exit 0 without
   it (e.g. a CLI guard that did not start the gate) is exit 2.
 - Both fail if an allowlist entry is invalid, expired, or further away than

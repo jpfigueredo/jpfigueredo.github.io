@@ -39,12 +39,14 @@
 
 import { readFileSync } from 'node:fs';
 
-// Packages that must have a real `test` task in the turbo graph.
-const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'bff-api', 'edge-proxy'];
+// Packages that must have a real `test` task in the turbo graph. web (site
+// component tests) has no minimum count here: that needs its own vitest report
+// in the CI step.
+const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'bff-api', 'edge-proxy', 'web'];
 
-// @jpfig/ohara-front vitest suite (69 tests in 4 files on 2026-11-28; the
-// seed copy guard moved out of schema.test.ts to scripts/check-seed-copies.mjs).
-const MIN_OHARA_FRONT_TESTS = 69;
+// @jpfig/ohara-front vitest suite (88 tests in 6 files on 2026-12-02: node
+// modal keyboard, reduced-motion and default-motion tests added).
+const MIN_OHARA_FRONT_TESTS = 88;
 const MAX_OHARA_FRONT_SKIPPED = 0;
 
 // @jpfig/config vitest suite (8 tests in 1 file on 2026-11-28: iframe src by
@@ -52,8 +54,10 @@ const MAX_OHARA_FRONT_SKIPPED = 0;
 const MIN_CONFIG_TESTS = 8;
 const MAX_CONFIG_SKIPPED = 0;
 
-// edge-proxy Worker tests, services/edge-proxy/test (31 tests on 2026-11-25).
-const MIN_EDGE_PROXY_TESTS = 31;
+// edge-proxy Worker tests, services/edge-proxy/test (145 tests on 2026-12-02:
+// CORS origins and methods, the route and method allowlist, the response
+// headers and what the BFF receives).
+const MIN_EDGE_PROXY_TESTS = 145;
 const MAX_EDGE_PROXY_SKIPPED = 0;
 
 const [turboDryPath, vitestReportPath, edgeProxyTapPath, configVitestReportPath] = process.argv.slice(2);

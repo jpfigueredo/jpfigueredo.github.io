@@ -1,5 +1,16 @@
 {
   "$comment": "Accepted dependency advisories. Format and rules: CONTRIBUTING.md, 'Dependency advisories'. Checked by scripts/advisory-gate.mjs.",
   "version": 1,
-  "entries": []
+  "entries": [
+    {
+      "id": "GHSA-ghv9-86vm-4v8m",
+      "ecosystem": "npm",
+      "package": "cross-spawn",
+      "version": "7.0.6",
+      "paths": ["apps/kafka-viz", "apps/ohara/front", "e2e"],
+      "reason": "Windows only: cross-spawn escapes for cmd.exe only when process.platform is win32 (lib/parse.js returns early otherwise), and CI and the deploy workflows run on ubuntu-24.04. Reached only through eslint, a devDependency, which spawns only for --init, --mcp, --inspect-config and --env-info; the lint scripts use none. Temporary: the fixed 7.1.x is younger than the 7-day lockfile entry age minimum.",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "reviewBy": "2026-12-07"
+    }
+  ]
 }

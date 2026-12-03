@@ -18,7 +18,8 @@
     },
     "e2e": {
       "dependsOn": ["^build"],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["E2E_*"]
     },
     "@jpfig/config#test": {
       "dependsOn": ["^build"],

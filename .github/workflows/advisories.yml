@@ -6,12 +6,26 @@
 # accept, and on allowlist entries that expired. It also catches advisories
 # published after the code was merged. The full table goes to the job
 # summary, critical and high first; a failed scheduled run notifies by
-# GitHub's usual workflow notifications. Exit 1 is the policy; exit 2 means
-# OSV could not be queried and nothing was checked. Red is expected until the existing advisories are fixed or
-# accepted.
+# GitHub's usual workflow notifications. Red is expected until the existing
+# advisories are fixed or accepted.
 #
-# Security model: runs only the code already on develop, with a read-only
-# GITHUB_TOKEN, no secrets, no cache, no artifacts, no issue or PR writes.
+# Exit codes, each with its own annotation title:
+#   1  policy ("weekly advisories: policy"): advisories not accepted by the
+#      allowlist, or allowlist problems; only when the gate's last output
+#      line is its own "Result: FAIL (policy, exit 1)";
+#   2  nothing was checked ("weekly advisories: gate did not run"): OSV could
+#      not be queried, invalid input, the step itself failed before a result
+#      (node, a gate file, the output directory), the gate exited 0 without
+#      proving it ran, or it exited 1 without its policy line (Node failed
+#      to load it: a missing import, a syntax error). See the step.
+# Any other code is passed through as "weekly advisories: unexpected exit".
+#
+# Security model: read-only GITHUB_TOKEN, no secrets, no cache, no
+# artifacts, no issue or PR writes. The gate code, lockfiles and allowlist
+# are always develop's (the checkout below). On the schedule this workflow
+# file is develop's too, so only code already on develop runs; a
+# workflow_dispatch from another branch runs that branch's copy of this file
+# (this step's shell included) against develop's gate.
 # Network: api.osv.dev only (see scripts/advisory-gate.mjs).
 
 name: Advisories (weekly)
@@ -55,20 +69,67 @@ jobs:
 
       - name: Dependency advisories (absolute)
         # Exit 1: policy (advisories not accepted, allowlist problem); the
-        # summary lists critical and high first. Exit 2: the check could not
-        # run (OSV unreachable or a bad answer, a lockfile entry that fails
-        # validation): NOT a clean result, re-run before reading anything
-        # into it.
+        # summary lists critical and high first. Exit 2: nothing was checked
+        # (see the header): NOT a clean result, re-run before reading
+        # anything into it.
+        #
+        # Runs the gate the way ci.yml runs it (see the comments of its
+        # "Dependency advisories" step for the reasons):
+        #   - clean environment: `env -i` with only PATH (git), HOME (git's
+        #     global config) and GITHUB_STEP_SUMMARY (the report); no
+        #     NODE_OPTIONS, TLS, CA, proxy or GIT_* variables of the job;
+        #   - stdout to a file in a new directory under $RUNNER_TEMP, printed
+        #     with `cat` when the gate ends (writes to a pipe are async and
+        #     process.exit() can drop the tail); a failing `cat` is exit 2;
+        #   - positive proof: exit 0 is a pass only if that output has
+        #     exactly one line "Result: PASS" and it is the last non-empty
+        #     line, else exit 2. Exit 1 is policy only if the last non-empty
+        #     line is "Result: FAIL (policy, exit 1)", which the gate prints
+        #     right before process.exit(1); Node also exits 1 when it cannot
+        #     load the gate (missing import, syntax error, a throw at the top
+        #     of a module), with nothing on stdout, and that is exit 2. Any
+        #     other exit code of the gate is passed through.
+        # Stricter than ci.yml in three points: the "last line" rules for
+        # exit 0 and exit 1, and any failure of the step's own commands (the
+        # ERR trap, with errtrace for functions and subshells: node not
+        # found, a gate file missing for sha256sum, mktemp, awk) is exit 2,
+        # not the failing command's code, which could read as a policy
+        # failure. The gate's own exit code is taken with `|| code=$?` so the
+        # trap never rewrites it. awk is POSIX only (the runner's awk is
+        # mawk). The rest of the wrapper is the same as in ci.yml: a change
+        # to one belongs in the other.
         run: |
+          set -E
+          trap 'echo "::error title=weekly advisories: gate did not run::The step failed before the gate gave a result (exit $? at line $LINENO). Dependencies were NOT checked; re-run the workflow."; exit 2' ERR
           git log -1 --format='develop: %H %s' HEAD
-          node --version
-          sha256sum scripts/advisory-gate.mjs
+          sha256sum scripts/advisory-gate.mjs scripts/lib/lockfile-grammar.mjs scripts/lib/gate-report.mjs
+          gate_dir="$(mktemp -d "${RUNNER_TEMP:?}/advisory-gate.XXXXXX")"
+          node_bin="$(command -v node)"
+          node_version="$("$node_bin" --version)"
+          echo "$node_bin $node_version"
           code=0
-          node scripts/advisory-gate.mjs --mode absolute --head HEAD || code=$?
+          env -i PATH="$PATH" HOME="$HOME" GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}" \
+            "$node_bin" scripts/advisory-gate.mjs --mode absolute --head HEAD > "$gate_dir/output.log" || code=$?
+          if ! cat "$gate_dir/output.log"; then
+            echo "::error title=weekly advisories: gate did not run::Could not print the gate's output, so the result is unknown. Dependencies were NOT checked; re-run the workflow."
+            exit 2
+          fi
+          last="$(awk 'NF > 0 { l = $0 } END { print l }' "$gate_dir/output.log")"
+          if [ "$code" -eq 1 ] && [ "$last" != "Result: FAIL (policy, exit 1)" ]; then
+            echo "::error title=weekly advisories: gate did not run::The gate exited 1 without its policy result line, so Node most likely failed to load it (see the error above). Dependencies were NOT checked; re-run the workflow after fixing it."
+            exit 2
+          fi
+          if [ "$code" -eq 0 ]; then
+            passes="$(awk '$0 == "Result: PASS" { n++ } END { print n + 0 }' "$gate_dir/output.log")"
+            if [ "$passes" -ne 1 ] || [ "$last" != "Result: PASS" ]; then
+              echo "::error title=weekly advisories: gate did not run::The gate exited 0 but printed $passes \"Result: PASS\" lines (exactly 1 expected, as the last non-empty line), so it did not prove it checked anything. Not a pass."
+              exit 2
+            fi
+          fi
           case "$code" in
             0) echo "Result: no advisories outside the allowlist." ;;
-            1) echo "::error title=weekly advisories::Policy failure (exit 1): advisories not accepted by the allowlist or allowlist problems. See the job summary (critical and high first)." ;;
-            2) echo "::error title=weekly advisories::The check could not run (exit 2): OSV unreachable or invalid input. Dependencies were NOT checked; re-run the workflow." ;;
-            *) echo "::error title=weekly advisories::Unexpected exit code $code from the advisory gate." ;;
+            1) echo "::error title=weekly advisories: policy::Policy failure (exit 1): advisories not accepted by the allowlist or allowlist problems. See the job summary (critical and high first)." ;;
+            2) echo "::error title=weekly advisories: gate did not run::The check could not run (exit 2): OSV unreachable or invalid input. Dependencies were NOT checked; re-run the workflow." ;;
+            *) echo "::error title=weekly advisories: unexpected exit::Unexpected exit code $code from the advisory gate." ;;
           esac
           exit "$code"

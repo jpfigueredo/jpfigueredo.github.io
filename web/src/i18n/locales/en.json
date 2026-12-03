@@ -94,5 +94,18 @@
     "exitFullscreen": "Exit Fullscreen",
     "enterFullscreen": "Fullscreen",
     "email": "Email"
+  },
+  "status": {
+    "backHome": "Back to home",
+    "notFound": {
+      "label": "Error 404",
+      "title": "Page not found",
+      "description": "There is nothing at this address. The link may be wrong, or the page may have moved."
+    },
+    "error": {
+      "label": "Error",
+      "title": "Something went wrong",
+      "description": "This page could not be shown. Try again, or go back to the home page."
+    }
   }
 }
