@@ -42,7 +42,7 @@ import { readFileSync } from 'node:fs';
 // Packages that must have a real `test` task in the turbo graph. web (site
 // component tests) has no minimum count here: that needs its own vitest report
 // in the CI step.
-const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'edge-proxy', 'web'];
+const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'bff-api', 'edge-proxy', 'web'];
 
 // @jpfig/ohara-front vitest suite (88 tests in 6 files on 2026-12-02: node
 // modal keyboard, reduced-motion and default-motion tests added).
