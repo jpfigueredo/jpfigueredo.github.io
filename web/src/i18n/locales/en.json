@@ -68,7 +68,8 @@
   },
   "ohara": {
     "title": "Ohara",
-    "description": "Reading trails through reference works, organized by lineage of ideas."
+    "description": "Reading trails through reference works, organized by lineage of ideas.",
+    "openOutside": "open outside the portfolio"
   },
   "kafkaViz": {
     "title": "Kafka Viz",

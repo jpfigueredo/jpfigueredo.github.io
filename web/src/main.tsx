@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, Link, Navigate, useLocation } from 'react-router';
+import { createBrowserRouter, Link, useLocation } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { useTranslation } from 'react-i18next';
 import { PageContainer, NeonText } from '@jpfig/ui';
@@ -8,6 +8,8 @@ import { apps as configApps, iframeSrc } from '@jpfig/config';
 import { StarfieldSVG } from './components/StarfieldSVG';
 import { LanguageSelector } from './components/LanguageSelector';
 import { NotFoundPage, RouteErrorPage } from './components/StatusPages';
+import { IframeViewport } from './components/IframeViewport';
+import { LegacyOharaRedirect, OharaEmbed } from './components/OharaEmbed';
 import './index.css';
 import './i18n/config';
 
@@ -141,58 +143,6 @@ const SidebarMenu: React.FC<{ isCollapsed: boolean; isMobileOpen: boolean; onTog
         </nav>
       </aside>
     </>
-  );
-};
-
-// Enhanced Iframe Component with Fullscreen
-const IframeViewport: React.FC<{ src: string; title: string }> = ({ src, title }) => {
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const { t } = useTranslation();
-
-  const toggleFullscreen = () => {
-    setIsFullscreen(!isFullscreen);
-  };
-
-  if (isFullscreen) {
-    return (
-      <div className="fixed inset-0 z-50 bg-black">
-        <div className="absolute top-4 right-4 z-10">
-          <button
-            onClick={toggleFullscreen}
-            className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg transition-colors text-sm sm:text-base"
-            aria-label={t('common.exitFullscreen')}
-          >
-            ✕ {t('common.exitFullscreen')}
-          </button>
-        </div>
-        <iframe 
-          title={title} 
-          src={src} 
-          className="w-full h-full border-0"
-          allowFullScreen
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="relative">
-      <div className="absolute top-2 right-2 sm:top-4 sm:right-4 z-10">
-        <button
-          onClick={toggleFullscreen}
-          className="bg-slate-700 hover:bg-slate-600 text-white px-2 py-1.5 sm:px-3 sm:py-2 rounded-lg transition-colors text-xs sm:text-sm"
-          aria-label={t('common.enterFullscreen')}
-        >
-          ⛶ {t('common.enterFullscreen')}
-        </button>
-      </div>
-      <iframe 
-        title={title} 
-        src={src} 
-        className="w-full h-[78vh] sm:h-[82vh] md:h-[86vh] min-h-[520px] border border-slate-600 rounded-lg"
-        allowFullScreen
-      />
-    </div>
   );
 };
 
@@ -545,29 +495,13 @@ const MainLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   );
 };
 
-const OharaPage = () => {
-  const { t } = useTranslation();
-
-  return (
-    <MainLayout>
-      <div className="p-4 sm:p-6">
-        <div className="mb-4 sm:mb-6">
-          <h1 className="text-2xl sm:text-3xl font-bold text-white mb-2">
-            <span className="text-neon">{t('ohara.title')}</span>
-          </h1>
-          <p className="text-slate-400 text-sm sm:text-base">
-            {t('ohara.description')}
-          </p>
-        </div>
-
-        <IframeViewport
-          src={OHARA_SRC}
-          title="Ohara – Trilhas de Leitura"
-        />
-      </div>
-    </MainLayout>
-  );
-};
+const OharaPage = () => (
+  <MainLayout>
+    <div className="p-4 sm:p-6">
+      <OharaEmbed src={OHARA_SRC} />
+    </div>
+  </MainLayout>
+);
 
 const KafkaVizPage = () => {
   const { t } = useTranslation();
@@ -596,13 +530,6 @@ const Docs = () => (
     </div>
   </MainLayout>
 );
-
-// Endereço antigo da página do Ohara: redireciona mantendo query e âncora,
-// para os links existentes continuarem funcionando.
-const LegacyOharaRedirect = () => {
-  const { search, hash } = useLocation();
-  return <Navigate to={{ pathname: '/projects/ohara', search, hash }} replace />;
-};
 
 // Every page sits under one pathless route, so its errorElement catches an
 // error from any of them. `*` matches only what no other route does.
