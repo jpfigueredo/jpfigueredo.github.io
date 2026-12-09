@@ -423,3 +423,21 @@
     transition: none;
   }
 }
+
+/* ---------- endereço não encontrado / link para fora do portfólio ---------- */
+.status__actions {
+  margin: 20px 0 0;
+}
+a.app-head__back {
+  text-decoration: none;
+}
+.open-outside {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 10px 24px 0;
+  text-align: right;
+  font-size: 0.85rem;
+}
+.open-outside a {
+  color: var(--link);
+}

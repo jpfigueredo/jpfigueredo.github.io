@@ -1,15 +1,28 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { loadTrail } from './data/loadTrail';
 import { buildLayout } from './domain/graph';
 import { TrailCanvas } from './components/TrailCanvas';
 import { NodeModal } from './components/NodeModal';
-import type { TrailNode } from './types';
 
-export function TrailScreen({ trailId, onBack }: { trailId: string; onBack?: () => void }) {
+// The open work comes from the address (selectedId); opening, moving to a
+// related work and closing are navigations the caller performs.
+export function TrailScreen({
+  trailId,
+  selectedId,
+  onOpen,
+  onClose,
+  onBack,
+}: {
+  trailId: string;
+  selectedId: string | null;
+  onOpen: (workId: string) => void;
+  onClose: () => void;
+  onBack?: () => void;
+}) {
   const trail = useMemo(() => loadTrail(trailId), [trailId]);
   const layout = useMemo(() => buildLayout(trail), [trail]);
   const byId = useMemo(() => new Map(trail.nodes.map((n) => [n.id, n])), [trail]);
-  const [selected, setSelected] = useState<TrailNode | null>(null);
+  const selected = selectedId === null ? null : (byId.get(selectedId) ?? null);
 
   return (
     <>
@@ -26,14 +39,9 @@ export function TrailScreen({ trailId, onBack }: { trailId: string; onBack?: () 
         </p>
       </header>
 
-      <TrailCanvas layout={layout} onSelect={setSelected} />
+      <TrailCanvas layout={layout} onSelect={(node) => onOpen(node.id)} />
 
-      <NodeModal
-        node={selected}
-        trail={trail}
-        onClose={() => setSelected(null)}
-        onNavigate={(id) => setSelected(byId.get(id) ?? null)}
-      />
+      <NodeModal node={selected} trail={trail} onClose={onClose} onNavigate={onOpen} />
     </>
   );
 }

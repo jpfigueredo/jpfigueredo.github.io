@@ -82,3 +82,34 @@ When('they close the dialog with {string}', async ({ page }, name: string) => {
 Then('no dialog is open in the embedded Ohara', async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0);
 });
+
+// history.back() run in the top page: it walks the tab's joint history, so an
+// entry the embedded app wrote is undone inside the iframe and the page's own
+// address does not change. page.goBack() would wait for the top page to
+// navigate, which a step inside the iframe never does.
+When("they go back one step in the tab's history", async ({ page }) => {
+  await page.evaluate(() => window.history.back());
+});
+
+// The dialog of a work reached by a link shows on the first render, before the
+// app has put the trail under it (an effect, right after). Going back before
+// that would leave the page; this waits until the work's entry is marked as a
+// layer the app wrote.
+Then('the embedded Ohara has put the trail under the work', async ({ page }) => {
+  await expect
+    .poll(async () => {
+      const frame = page.frames().find((f) => f.url().includes('/apps/ohara/front/'));
+      return frame?.evaluate(() => (window.history.state as { ohara?: string } | null)?.ohara ?? null);
+    })
+    .toBe('layer');
+});
+
+Then('the embedded Ohara shows the heading {string}', async ({ page }, text: string) => {
+  await expect(
+    embeddedOhara(page).getByRole('heading', { level: 1, name: text, exact: true }),
+  ).toBeVisible();
+});
+
+When('they follow the link {string} in the embedded Ohara', async ({ page }, name: string) => {
+  await embeddedOhara(page).getByRole('link', { name, exact: true }).click();
+});

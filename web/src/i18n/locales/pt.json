@@ -68,7 +68,8 @@
   },
   "ohara": {
     "title": "Ohara",
-    "description": "Trilhas de leitura de obras de referência, organizadas por linhagem de ideias."
+    "description": "Trilhas de leitura de obras de referência, organizadas por linhagem de ideias.",
+    "openOutside": "abrir fora do portfólio"
   },
   "kafkaViz": {
     "title": "Kafka Viz",
