@@ -57,7 +57,9 @@ describe('language on load', () => {
 
   // An unsupported, empty or malformed value falls back to English and is
   // replaced by "en", so it does not linger in the browser.
-  it.each(['fr', '', 'garbage', '<script>alert(1)</script>', 'PT'])(
+  // "cimode" and "dev" are special codes of i18next (keys instead of text,
+  // the development language): a saved one must not switch the site to them.
+  it.each(['fr', '', 'garbage', '<script>alert(1)</script>', 'PT', 'cimode', 'dev'])(
     'falls back to English for the saved value %j and saves en',
     async (saved) => {
       const i18n = await startWithSaved(saved);
