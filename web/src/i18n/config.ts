@@ -4,12 +4,15 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 import enTranslations from './locales/en.json';
 import ptTranslations from './locales/pt.json';
 
-const options: InitOptions = {
+// Exported for the tests, which init a fresh instance with these options.
+export const options: InitOptions = {
   resources: {
     en: { translation: enTranslations as unknown as Record<string, unknown> },
     pt: { translation: ptTranslations as unknown as Record<string, unknown> },
   },
-  lng: 'en', // Default to English
+  // No `lng`: with it set, i18next skips the detector below and the saved
+  // choice is ignored (and overwritten) on every load. With nothing saved, or
+  // a value the site does not support, fallbackLng makes English the default.
   fallbackLng: 'en',
   defaultNS: 'translation',
   interpolation: { escapeValue: false },
