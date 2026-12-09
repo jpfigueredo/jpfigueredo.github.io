@@ -135,11 +135,17 @@ describe('where to start, with no progress', () => {
     expect(within(itemOf(LAMPORT)).getByText('1 parte')).toBeInTheDocument();
   });
 
-  it.each([
+  const noTime: [string, number | undefined][] = [
     ['missing', undefined],
     ['zero', 0],
     ['NaN', Number.NaN],
-  ])('leaves the time out when the minutes are %s', (_name, minutes) => {
+  ];
+
+  it('has minute values to try', () => {
+    expect(noTime.length).toBeGreaterThan(0);
+  });
+
+  it.each(noTime)('leaves the time out when the minutes are %s', (_name, minutes) => {
     render(<App dossiers={lamportDossier(minutes)} />);
     const lamport = itemOf(LAMPORT);
     expect(within(lamport).getByText('3 partes')).toBeInTheDocument();

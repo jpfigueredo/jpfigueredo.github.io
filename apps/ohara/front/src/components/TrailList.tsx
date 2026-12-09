@@ -64,9 +64,9 @@ export function TrailList({
         {plan.items.map((item) => {
           const { work } = item;
           const preparing = !item.studied && item.dossier === null;
-          const state = item.studied ? 'studied' : item.isNext ? 'next' : preparing ? 'preparing' : 'waiting';
+          const mark = item.studied ? ' work--studied' : item.isNext ? ' work--next' : '';
           return (
-            <li key={work.id} className={`work work--${state}`}>
+            <li key={work.id} className={`work${mark}`}>
               <button
                 type="button"
                 className="work__open"

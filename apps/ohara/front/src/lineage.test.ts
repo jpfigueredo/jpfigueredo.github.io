@@ -92,12 +92,12 @@ describe('lineageOrder on fixtures', () => {
     expect(ids(t)).toEqual(['a', 'b']);
   });
 
-  it('a same-year cycle a <-> b lists both once, at the end, by (year, id)', () => {
-    const t = trailOf([work('b', 2000), work('a', 2000), work('o', 1990)], [
+  it('a same-year cycle a <-> b is one block, placed where its oldest work would go, listed by (year, id)', () => {
+    const t = trailOf([work('z', 2001), work('b', 2000), work('a', 2000), work('o', 1990)], [
       ['a', 'b'],
       ['b', 'a'],
     ]);
-    expect(ids(t)).toEqual(['o', 'a', 'b']);
+    expect(ids(t)).toEqual(['o', 'a', 'b', 'z']);
   });
 
   it('a three-work cycle and a self-loop end, with every work once', { timeout: 1000 }, () => {

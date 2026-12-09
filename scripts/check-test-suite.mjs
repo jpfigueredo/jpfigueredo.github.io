@@ -44,10 +44,10 @@ import { readFileSync } from 'node:fs';
 // in the CI step.
 const EXPECTED_TEST_TASKS = ['@jpfig/config', '@jpfig/ohara-front', 'bff-api', 'edge-proxy', 'web'];
 
-// @jpfig/ohara-front vitest suite (286 tests in 12 files on 2026-12-09: the
+// @jpfig/ohara-front vitest suite (288 tests in 12 files on 2026-12-09: the
 // trail as a list in lineage order, the next work, the source links and the
 // dossier and progress seams added; the graph canvas tests removed).
-const MIN_OHARA_FRONT_TESTS = 286;
+const MIN_OHARA_FRONT_TESTS = 288;
 const MAX_OHARA_FRONT_SKIPPED = 0;
 
 // @jpfig/config vitest suite (8 tests in 1 file on 2026-11-28: iframe src by
