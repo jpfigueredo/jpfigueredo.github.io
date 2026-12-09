@@ -24,3 +24,12 @@ Feature: Ohara inside the portfolio
     When they close the dialog with "Fechar"
     Then no dialog is open in the embedded Ohara
     And no script error was reported
+
+  Scenario: The trail is a list in lineage order with one place to start
+    Given the visitor is on the Ohara project page
+    Then the first work of the embedded trail is "On Computable Numbers, with an Application to the Entscheidungsproblem" from 1936
+    And exactly one work of the embedded trail is marked "comece aqui"
+    And the work "On Computable Numbers, with an Application to the Entscheidungsproblem" from 1936 is marked "comece aqui"
+    And the work "On Computable Numbers, with an Application to the Entscheidungsproblem" from 1936 is marked "em preparo"
+    And the work "On Computable Numbers, with an Application to the Entscheidungsproblem" from 1936 links to its source over https in a new tab
+    And no script error was reported

@@ -1,41 +1,28 @@
 import { describe, it, expect } from 'vitest';
 import { loadTrail } from './data/loadTrail';
-import { buildLayout, connections } from './domain/graph';
+import { connections } from './domain/graph';
+import type { Trail } from './types';
 
 const trail = loadTrail();
 
-describe('graph / buildLayout', () => {
-  it('posiciona todos os nós, sem perder nenhum', () => {
-    const layout = buildLayout(trail);
-    expect(layout.nodes).toHaveLength(trail.nodes.length);
-    for (const p of layout.nodes) {
-      expect(Number.isFinite(p.x)).toBe(true);
-      expect(Number.isFinite(p.y)).toBe(true);
-    }
-  });
-
-  it('põe as raízes cronológicas na camada 0', () => {
-    const layout = buildLayout(trail);
-    const layer0 = layout.nodes.filter((p) => p.layer === 0).map((p) => p.node.id);
-    expect(layer0).toContain('turing-1936');
-    expect(layer0).toContain('codd-1970');
-    expect(layer0).toContain('brooks-1975');
-    expect(layer0).toContain('lamport-1978');
-  });
-
-  it('DAG sem back-edge: toda aresta respeita a cronologia', () => {
-    const layout = buildLayout(trail);
-    const byId = new Map(trail.nodes.map((n) => [n.id, n]));
-    for (const e of layout.edges) {
-      const a = byId.get(e.from);
-      const b = byId.get(e.to);
-      expect(a && b && a.year <= b.year).toBe(true);
-    }
-  });
-
+describe('graph / connections', () => {
   it('mapeia conexões (pré-requisito × descendente)', () => {
     const c = connections('kleppmann-2017', trail);
     expect(c.references.length).toBeGreaterThan(0);
+  });
+
+  it('separa de onde a obra vem (references) e para onde leva (referencedBy)', () => {
+    const t: Trail = {
+      trail: { id: 't', title: 'T', tags: [] },
+      nodes: [],
+      edges: [
+        { from: 'a', to: 'b' },
+        { from: 'b', to: 'c' },
+        { from: 'd', to: 'b' },
+      ],
+    };
+    expect(connections('b', t)).toEqual({ references: ['a', 'd'], referencedBy: ['c'] });
+    expect(connections('a', t)).toEqual({ references: [], referencedBy: ['b'] });
   });
 });
 

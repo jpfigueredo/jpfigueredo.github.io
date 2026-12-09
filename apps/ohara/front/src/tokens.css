@@ -13,8 +13,6 @@
   --amber: #cf9036;
   --brass: #a9812f;
   --link: #2f5fd0;
-  --grid: rgba(120, 96, 50, 0.05);
-  --edge: rgba(120, 96, 50, 0.42);
 
   /* estruturais */
   --radius-card: 18px;
@@ -34,7 +32,5 @@
     --amber: #e6ad55;
     --brass: #d4b062;
     --link: #82a6f2;
-    --grid: rgba(220, 180, 100, 0.045);
-    --edge: rgba(220, 180, 100, 0.4);
   }
 }
