@@ -105,6 +105,8 @@ export function createApp({ env = process.env.NODE_ENV, log = console.error } = 
   // Node's querystring instead of qs ('extended', the Express 4 default):
   // ?a[b]=1 stays the literal key `a[b]` instead of becoming an object, and
   // ?[_method]=x does not create `_method`. Read values with queryParam().
+  // Keep this before the first app.use(): Express 4 builds its router (and the
+  // query middleware) on the first use, and a later set is silently ignored.
   app.set('query parser', 'simple');
   app.use(securityHeaders);
   app.use(cors({ origin: allowedOrigins(env), methods: CORS_METHODS }));
