@@ -777,9 +777,11 @@ describe('GET and HEAD with a body (BFF_HOST set, BFF seen on the wire)', () => 
 // `_method` in the query asks a server (Express method-override, Rails, Laravel
 // and others) to run another method than the request line's, like the
 // method-override headers. The edge answers 400 instead of rewriting the URL it
-// checked. The key is compared the way a query parser reads it: `+` as a
-// space, percent-decoded, any case, before a `[` (qs reads `_method[]` as
-// `_method`), with `&` or `;` between pairs. Sent raw, BFF seen on the wire.
+// checked. Pairs split on `&` or `;`, the key (before the first raw `=`) is
+// percent-decoded once and lower-cased, then cut at `[`, `]` and `.`: if any
+// piece is `_method`, the request is refused (qs reads `_method[]` and
+// `[_method]` as `_method`; `a[_method]` is refused too, on purpose). Sent
+// raw, BFF seen on the wire.
 describe('_method in the query (BFF_HOST set, BFF seen on the wire)', () => {
   let mf;
   before(() => {
