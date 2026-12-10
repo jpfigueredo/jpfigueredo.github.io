@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { Then, When } from './fixtures';
+import { Given, Then, When } from './fixtures';
 
 // The site header of the pages inside the site layout: a <header> outside
 // any sectioning element, so its role is "banner". The home page has none.
@@ -22,4 +22,22 @@ Then('the site header shows the text {string}', async ({ page }, text: string) =
 
 Then('the site header does not show the text {string}', async ({ page }, text: string) => {
   await expect(siteHeader(page).getByText(text, { exact: true })).toBeHidden();
+});
+
+// The site keeps the visitor's choice in localStorage under this key (the
+// default of i18next-browser-languagedetector, set in web/src/i18n/config.ts).
+const SAVED_LANGUAGE_KEY = 'i18nextLng';
+
+// Written from the page, so it lands in the storage of the site's origin; the
+// page must already be open.
+Given('the browser has the language {string} saved', async ({ page }, value: string) => {
+  await page.evaluate(([key, saved]) => localStorage.setItem(key, saved), [SAVED_LANGUAGE_KEY, value]);
+});
+
+When('they reload the page', async ({ page }) => {
+  await page.reload();
+});
+
+Then('the saved language is {string}', async ({ page }, value: string) => {
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), SAVED_LANGUAGE_KEY)).toBe(value);
 });
