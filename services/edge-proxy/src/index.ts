@@ -152,15 +152,17 @@ function decodeLoose(text: string): string {
   return text.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-// True when the query has a `_method` key, read the way a query parser reads
-// it: pairs split on `&` or `;`, the key before the first `=`, percent-decoded,
-// any case, and cut at the first `[` (qs reads `_method[]` and `_method[0]` as
-// `_method`). Empty value or no `=` still counts. A `+` in the key is a space
-// to a parser, so it can never spell `_method` and is left as is.
+// True when the query may carry a `_method` key for a parser. Pairs split on
+// `&` or `;`, the key before the first `=`, percent-decoded, lower case. Then
+// the key counts if any piece of it between `[`, `]` or `.` is `_method`:
+// parsers disagree on brackets (qs reads `_method[]`, `_method[0]` and also
+// `[_method]` as `_method`), so the check errs on refusing, and `a[_method]`
+// is refused too. Empty value or no `=` still counts. A `+` in the key is a
+// space to a parser, so it can never spell `_method` and is left as is.
 function hasMethodOverrideParam(search: string): boolean {
   for (const pair of search.slice(1).split(/[&;]/)) {
-    const key = decodeLoose(pair.split('=', 1)[0]);
-    if (key.split('[', 1)[0].toLowerCase() === METHOD_OVERRIDE_PARAM) return true;
+    const key = decodeLoose(pair.split('=', 1)[0]).toLowerCase();
+    if (key.split(/[[\].]/).includes(METHOD_OVERRIDE_PARAM)) return true;
   }
   return false;
 }

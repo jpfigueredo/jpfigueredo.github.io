@@ -791,6 +791,9 @@ describe('_method in the query (BFF_HOST set, BFF seen on the wire)', () => {
     '?_method=GET&_method=DELETE', '?%5Fmethod=DELETE', '?%5fmethod=DELETE', '?_%6Dethod=DELETE',
     '?%5F%4D%45%54%48%4F%44=x', '?_method[]=DELETE', '?_method[0]=DELETE', '?x=1;_method=DELETE',
     '?_method=DELETE+x', '?_Method=Delete&x=1', '?&&_method=DELETE',
+    // qs reads `[_method]` as `_method`; any bracket or dot piece counts.
+    '?[_method]=DELETE', '?%5B_method%5D=DELETE', '?a=1&[_method]=PUT', '?[_method]x=DELETE',
+    '?[_method][]=DELETE', '?a[_method]=1', '?a._method=1', '?a%2E_METHOD=1',
   ]) {
     test(`GET /api/health${query} answers 400 and never reaches the BFF`, async () => {
       const { status, upstream } = await rawGet(mf, `/api/health${query}`);
@@ -809,6 +812,8 @@ describe('_method in the query (BFF_HOST set, BFF seen on the wire)', () => {
   for (const query of [
     '?__method=DELETE', '?_methods=DELETE', '?method=DELETE', '?x=_method', '?x=1&y=_method%3DDELETE',
     '?_method+=DELETE', '?+_method=DELETE', '?a=%ZZ&b=1', '?x_method=DELETE',
+    // Decoded once, in the key only, split on a raw `=` only.
+    '?x=%26_method=1', '?%255Fmethod=x', '?_method%3D1', '?[__method]=1', '?a[_methods]=1',
   ]) {
     test(`GET /api/health${query} is proxied with the query as sent`, async () => {
       const { status, upstream } = await rawGet(mf, `/api/health${query}`);
@@ -836,8 +841,17 @@ describe('_method in the query (BFF_HOST set, BFF seen on the wire)', () => {
     const { res, text, upstream } = await call(mf, '/api/health?_method=DELETE', { headers: FROM_SITE });
     assert.equal(res.status, 400);
     assert.equal(text, 'bad request');
-    assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS });
+    assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS, 'content-type': 'text/plain' });
     assertVaryOrigin(res);
+    assert.deepEqual(upstream, []);
+    assertApiLog(await apiLog(), { method: 'GET', path: '/api/health', status: 400, reason: 'bad_query', upstream_ms: null });
+  });
+
+  test('_method answers 400 even without a BFF_HOST', async () => {
+    const bare = startWorker(undefined);
+    const { res, text, upstream } = await call(bare, '/api/health?_method=DELETE');
+    assert.equal(res.status, 400);
+    assert.equal(text, 'bad request');
     assert.deepEqual(upstream, []);
     assertApiLog(await apiLog(), { method: 'GET', path: '/api/health', status: 400, reason: 'bad_query', upstream_ms: null });
   });
