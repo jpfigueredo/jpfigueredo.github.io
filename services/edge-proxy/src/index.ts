@@ -128,21 +128,54 @@ function bffOrigin(bffHost: string | undefined): string | null {
   }
 }
 
-// Request headers that ask a server to run another method than the request
-// line's (Express method-override, ASP.NET and others read them). The edge
-// checked the request line's method, so the BFF never gets them. Headers
-// match names in any case.
-const METHOD_OVERRIDE_HEADERS = ['X-HTTP-Method-Override', 'X-HTTP-Method', 'X-Method-Override'];
+// Request headers that ask a server to run another method or path than the
+// request line's: method override (Express method-override, ASP.NET and
+// others) and URL rewrite (IIS, some PHP frameworks). The edge checked the
+// request line's method and path, so the BFF never gets them. Headers match
+// names in any case.
+const OVERRIDE_HEADERS = [
+  'X-HTTP-Method-Override',
+  'X-HTTP-Method',
+  'X-Method-Override',
+  'X-Original-URL',
+  'X-Rewrite-URL'
+];
+
+// The query parameter that asks a server to run another method (Express
+// method-override, Rails, Laravel and others), compared lower case.
+const METHOD_OVERRIDE_PARAM = '_method';
+
+// Percent-decodes every %XX as one char code; never throws (a malformed or
+// non-UTF-8 sequence stays as it is or becomes a non-ASCII char, which no
+// ASCII key can match).
+function decodeLoose(text: string): string {
+  return text.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+// True when the query may carry a `_method` key for a parser. Pairs split on
+// `&` or `;`, the key before the first `=`, percent-decoded, lower case. Then
+// the key counts if any piece of it between `[`, `]` or `.` is `_method`:
+// parsers disagree on brackets (qs reads `_method[]`, `_method[0]` and also
+// `[_method]` as `_method`), so the check errs on refusing, and `a[_method]`
+// is refused too. Empty value or no `=` still counts. A `+` in the key is a
+// space to a parser, so it can never spell `_method` and is left as is.
+function hasMethodOverrideParam(search: string): boolean {
+  for (const pair of search.slice(1).split(/[&;]/)) {
+    const key = decodeLoose(pair.split('=', 1)[0]).toLowerCase();
+    if (key.split(/[[\].]/).includes(METHOD_OVERRIDE_PARAM)) return true;
+  }
+  return false;
+}
 
 // The request sent to the BFF: the client's method, headers and body, without
-// the method-override headers. GET and HEAD go without a body: workerd hands
-// the Worker a GET body and would forward it, a POST in disguise.
+// the override headers. GET and HEAD go without a body: workerd hands the
+// Worker a GET body and would forward it, a POST in disguise.
 function upstreamRequest(target: URL, request: Request): Request {
   const bodyless = request.method === 'GET' || request.method === 'HEAD';
   const forwarded = bodyless
     ? new Request(target.toString(), { method: request.method, headers: request.headers, redirect: request.redirect })
     : new Request(target.toString(), request);
-  for (const name of METHOD_OVERRIDE_HEADERS) forwarded.headers.delete(name);
+  for (const name of OVERRIDE_HEADERS) forwarded.headers.delete(name);
   return forwarded;
 }
 
@@ -161,7 +194,7 @@ function apiError(
 // One log line per /api/ request. Allowlist: these fields are the only data
 // ever logged. Never add headers, cookies, IP, user agent, query string, body
 // or error messages (an upstream error can carry the URL and its query).
-type ApiReason = 'ok' | 'preflight' | 'bad_method' | 'not_found' | 'upstream_not_configured' | 'upstream_error';
+type ApiReason = 'ok' | 'preflight' | 'bad_method' | 'bad_query' | 'not_found' | 'upstream_not_configured' | 'upstream_error';
 interface ApiLog {
   method: string; // request method, or OTHER if it is not a known one
   path: string; // URL path; logged only if it is in API_ROUTES
@@ -205,6 +238,12 @@ export default {
       if (!methods.includes(request.method)) {
         logApi({ ...log, status: 405, reason: 'bad_method', upstream_ms: null });
         return apiError(405, 'method not allowed', corsOrigin, methods, { Allow: allowHeader(methods) });
+      }
+      // `_method` would make the BFF run another method than the one checked
+      // above; refused rather than removed, so the URL sent is the one checked.
+      if (hasMethodOverrideParam(url.search)) {
+        logApi({ ...log, status: 400, reason: 'bad_query', upstream_ms: null });
+        return apiError(400, 'bad request', corsOrigin, methods);
       }
       // Fail closed: no valid BFF_HOST, no request leaves the Worker.
       const origin = bffOrigin(env.BFF_HOST);

@@ -199,11 +199,12 @@ async function call(mf, path, init = {}, base = 'http://edge.test') {
   return { res, text, upstream: [...upstream] };
 }
 
-// One raw HTTP/1.1 GET, so the request-target reaches workerd exactly as
+// One raw HTTP/1.1 request, so the request-target reaches workerd exactly as
 // written (fetch() in Node would normalise it first). `rest` is sent after the
 // fixed headers: more header lines, the blank line and a body (fetch() in
-// Node refuses a GET with a body). Returns the status and what reached the BFF.
-async function rawGet(mf, target, rest = '\r\n') {
+// Node refuses a GET or HEAD with a body). Returns the status and what reached
+// the BFF.
+async function rawRequest(mf, method, target, rest = '\r\n') {
   upstream.length = 0;
   logs.length = 0;
   const port = Number(new URL(await mf.ready).port);
@@ -214,10 +215,11 @@ async function rawGet(mf, target, rest = '\r\n') {
     socket.on('data', (chunk) => (buf += chunk));
     socket.on('end', () => resolve(buf));
     socket.on('error', reject);
-    socket.write(`GET ${target} HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n${rest}`);
+    socket.write(`${method} ${target} HTTP/1.1\r\nHost: edge.test\r\nConnection: close\r\n${rest}`);
   });
   return { status: Number(reply.split('\r\n')[0].split(' ')[1]), upstream: [...upstream] };
 }
+const rawGet = (mf, target, rest) => rawRequest(mf, 'GET', target, rest);
 
 before(() => {
   outDir = mkdtempSync(join(tmpdir(), 'edge-proxy-test-'));
@@ -746,28 +748,170 @@ describe('handler called directly with non-standard method spellings', () => {
   }
 });
 
-// A GET with a body (a POST in disguise) reaches workerd and the Worker as
-// is; the edge sends the BFF a GET without it.
-describe('GET with a body (BFF_HOST set, BFF seen on the wire)', () => {
+// A GET or HEAD with a body (a POST in disguise) reaches workerd and the
+// Worker as is; the edge sends the BFF the same method without it.
+describe('GET and HEAD with a body (BFF_HOST set, BFF seen on the wire)', () => {
   let mf;
   before(() => {
     mf = startWorker('bff.test', { type: 'node-handler', handler: wireBff });
   });
 
-  for (const [label, rest] of [
-    ['Content-Length', 'Content-Type: application/json\r\nContent-Length: 7\r\n\r\n{"a":1}'],
-    ['chunked', 'Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{"a":1}\r\n0\r\n\r\n'],
+  for (const method of ['GET', 'HEAD']) {
+    for (const [label, rest] of [
+      ['Content-Length', 'Content-Type: application/json\r\nContent-Length: 7\r\n\r\n{"a":1}'],
+      ['chunked', 'Content-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{"a":1}\r\n0\r\n\r\n'],
+    ]) {
+      test(`a ${method} ${label} body is not sent to the BFF`, async () => {
+        const { status, upstream } = await rawRequest(mf, method, '/api/health', rest);
+        assert.equal(status, 200);
+        assert.equal(upstream.length, 1);
+        assert.equal(upstream[0].method, method);
+        assert.equal(upstream[0].body, '');
+        assert.equal(upstream[0].headers['transfer-encoding'], undefined);
+        assert.ok([undefined, '0'].includes(upstream[0].headers['content-length']), `content-length ${upstream[0].headers['content-length']}`);
+      });
+    }
+  }
+});
+
+// `_method` in the query asks a server (Express method-override, Rails, Laravel
+// and others) to run another method than the request line's, like the
+// method-override headers. The edge answers 400 instead of rewriting the URL it
+// checked. Pairs split on `&` or `;`, the key (before the first raw `=`) is
+// percent-decoded once and lower-cased, then cut at `[`, `]` and `.`: if any
+// piece is `_method`, the request is refused (qs reads `_method[]` and
+// `[_method]` as `_method`; `a[_method]` is refused too, on purpose). Sent
+// raw, BFF seen on the wire.
+describe('_method in the query (BFF_HOST set, BFF seen on the wire)', () => {
+  let mf;
+  before(() => {
+    mf = startWorker('bff.test', { type: 'node-handler', handler: wireBff });
+  });
+
+  for (const query of [
+    '?_method=DELETE', '?_METHOD=put', '?x=1&_method=patch', '?_method=', '?_method', '?x=1&_method',
+    '?_method=GET&_method=DELETE', '?%5Fmethod=DELETE', '?%5fmethod=DELETE', '?_%6Dethod=DELETE',
+    '?%5F%4D%45%54%48%4F%44=x', '?_method[]=DELETE', '?_method[0]=DELETE', '?x=1;_method=DELETE',
+    '?_method=DELETE+x', '?_Method=Delete&x=1', '?&&_method=DELETE',
+    // qs reads `[_method]` as `_method`; any bracket or dot piece counts.
+    '?[_method]=DELETE', '?%5B_method%5D=DELETE', '?a=1&[_method]=PUT', '?[_method]x=DELETE',
+    '?[_method][]=DELETE', '?a[_method]=1', '?a._method=1', '?a%2E_METHOD=1',
   ]) {
-    test(`a ${label} body is not sent to the BFF`, async () => {
-      const { status, upstream } = await rawGet(mf, '/api/health', rest);
+    test(`GET /api/health${query} answers 400 and never reaches the BFF`, async () => {
+      const { status, upstream } = await rawGet(mf, `/api/health${query}`);
+      assert.equal(status, 400);
+      assert.deepEqual(upstream, []);
+    });
+  }
+
+  test('HEAD with _method answers 400 and never reaches the BFF', async () => {
+    const { status, upstream } = await rawRequest(mf, 'HEAD', '/api/kafka-viz/state?_method=DELETE');
+    assert.equal(status, 400);
+    assert.deepEqual(upstream, []);
+  });
+
+  // A key that only looks like _method is another key for the BFF's parser.
+  for (const query of [
+    '?__method=DELETE', '?_methods=DELETE', '?method=DELETE', '?x=_method', '?x=1&y=_method%3DDELETE',
+    '?_method+=DELETE', '?+_method=DELETE', '?a=%ZZ&b=1', '?x_method=DELETE',
+    // Decoded once, in the key only, split on a raw `=` only.
+    '?x=%26_method=1', '?%255Fmethod=x', '?_method%3D1', '?[__method]=1', '?a[_methods]=1',
+  ]) {
+    test(`GET /api/health${query} is proxied with the query as sent`, async () => {
+      const { status, upstream } = await rawGet(mf, `/api/health${query}`);
       assert.equal(status, 200);
       assert.equal(upstream.length, 1);
       assert.equal(upstream[0].method, 'GET');
-      assert.equal(upstream[0].body, '');
-      assert.equal(upstream[0].headers['transfer-encoding'], undefined);
-      assert.ok([undefined, '0'].includes(upstream[0].headers['content-length']), `content-length ${upstream[0].headers['content-length']}`);
+      assert.equal(upstream[0].url, `/api/health${query}`);
     });
   }
+
+  // The fragment is not part of the URL the BFF gets.
+  for (const [target, sent] of [
+    ['/api/health#_method=DELETE', '/api/health'],
+    ['/api/health?x=1#&_method=DELETE', '/api/health?x=1'],
+  ]) {
+    test(`GET ${target} reaches the BFF as ${sent}`, async () => {
+      const { status, upstream } = await rawGet(mf, target);
+      assert.equal(status, 200);
+      assert.equal(upstream.length, 1);
+      assert.equal(upstream[0].url, sent);
+    });
+  }
+
+  test('a 400 gets the CORS and security headers and a bad_query log line', async () => {
+    const { res, text, upstream } = await call(mf, '/api/health?_method=DELETE', { headers: FROM_SITE });
+    assert.equal(res.status, 400);
+    assert.equal(text, 'bad request');
+    assertHeaders(res, { ...CORS_HEADERS, ...SECURITY_HEADERS, 'content-type': 'text/plain' });
+    assertVaryOrigin(res);
+    assert.deepEqual(upstream, []);
+    assertApiLog(await apiLog(), { method: 'GET', path: '/api/health', status: 400, reason: 'bad_query', upstream_ms: null });
+  });
+
+  test('_method answers 400 even without a BFF_HOST', async () => {
+    const bare = startWorker(undefined);
+    const { res, text, upstream } = await call(bare, '/api/health?_method=DELETE');
+    assert.equal(res.status, 400);
+    assert.equal(text, 'bad request');
+    assert.deepEqual(upstream, []);
+    assertApiLog(await apiLog(), { method: 'GET', path: '/api/health', status: 400, reason: 'bad_query', upstream_ms: null });
+  });
+
+  test('the preflight is still answered by the edge (nothing is proxied)', async () => {
+    const { res, upstream } = await call(mf, '/api/health?_method=DELETE', {
+      method: 'OPTIONS',
+      headers: { ...FROM_SITE, 'Access-Control-Request-Method': 'GET' },
+    });
+    assert.equal(res.status, 204);
+    assert.deepEqual(upstream, []);
+  });
+
+  test('a write method with _method still gets 405', async () => {
+    const { res, upstream } = await call(mf, '/api/health?_method=GET', { method: 'POST', body: 'p' });
+    assert.equal(res.status, 405);
+    assert.deepEqual(upstream, []);
+  });
+});
+
+// X-Original-URL and X-Rewrite-URL ask a server (IIS, some PHP frameworks) to
+// route another path than the request line's, the one the edge checked.
+describe('URL rewrite headers (BFF_HOST set, BFF seen on the wire)', () => {
+  let mf;
+  before(() => {
+    mf = startWorker('bff.test', { type: 'node-handler', handler: wireBff });
+  });
+
+  for (const method of ['GET', 'HEAD']) {
+    test(`${method}: X-Original-URL and X-Rewrite-URL never reach the BFF, in any case`, async () => {
+      const { status, upstream } = await rawRequest(
+        mf,
+        method,
+        '/api/health',
+        'X-Original-URL: /api/echo\r\nx-rewrite-url: /api/echo\r\nX-REWRITE-URL: /admin\r\nAuthorization: Bearer t\r\n\r\n',
+      );
+      assert.equal(status, 200);
+      assert.equal(upstream.length, 1);
+      assert.equal(upstream[0].method, method);
+      assert.equal(upstream[0].url, '/api/health');
+      assert.equal(upstream[0].headers['x-original-url'], undefined);
+      assert.equal(upstream[0].headers['x-rewrite-url'], undefined);
+      assert.equal(upstream[0].headers.authorization, 'Bearer t');
+    });
+  }
+
+  test('method-override headers never reach the BFF on the wire either', async () => {
+    const { status, upstream } = await rawGet(
+      mf,
+      '/api/health',
+      'X-HTTP-Method-Override: DELETE\r\nx-http-method: PUT\r\nX-Method-Override: PATCH\r\n\r\n',
+    );
+    assert.equal(status, 200);
+    assert.equal(upstream.length, 1);
+    for (const name of ['x-http-method-override', 'x-http-method', 'x-method-override']) {
+      assert.equal(upstream[0].headers[name], undefined, `${name} reached the BFF`);
+    }
+  });
 });
 
 describe('BFF down', () => {
