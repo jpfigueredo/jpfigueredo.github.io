@@ -86,6 +86,15 @@ export function errorHandler(log = console.error) {
   };
 }
 
+// The value of query parameter `name` when it is a single string, else
+// undefined. With the simple parser a value is a string, or an array of
+// strings when the key is repeated (?a=1&a=2); a repeated key counts as
+// missing, so routes fall back to their default.
+export function queryParam(req, name) {
+  const value = req.query[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
 // Builds the Express app without listening, so tests can start it on a free
 // port. src/index.js listens on PORT.
 //   env: NODE_ENV to apply (the dev origins are allowed only in development).
@@ -93,6 +102,10 @@ export function errorHandler(log = console.error) {
 export function createApp({ env = process.env.NODE_ENV, log = console.error } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  // Node's querystring instead of qs ('extended', the Express 4 default):
+  // ?a[b]=1 stays the literal key `a[b]` instead of becoming an object, and
+  // ?[_method]=x does not create `_method`. Read values with queryParam().
+  app.set('query parser', 'simple');
   app.use(securityHeaders);
   app.use(cors({ origin: allowedOrigins(env), methods: CORS_METHODS }));
   // No route reads a request body, so there is no express.json() here. A
@@ -104,7 +117,7 @@ export function createApp({ env = process.env.NODE_ENV, log = console.error } = 
 
   // Kafka Viz simulated state
   app.get('/api/kafka-viz/state', (_req, res) => {
-    const scenario = /** @type {string} */ (_req.query['scenario']) || 'single-broker';
+    const scenario = queryParam(_req, 'scenario') || 'single-broker';
 
     const singleBroker = {
       scenario: 'single-broker',
