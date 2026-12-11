@@ -113,3 +113,49 @@ Then('the embedded Ohara shows the heading {string}', async ({ page }, text: str
 When('they follow the link {string} in the embedded Ohara', async ({ page }, name: string) => {
   await embeddedOhara(page).getByRole('link', { name, exact: true }).click();
 });
+
+// The trail is an ordered list named "Obras em ordem de linhagem"; each item
+// holds the work's button and, next to it, its marks and links.
+function trailList(ohara: FrameLocator): Locator {
+  return ohara.getByRole('list', { name: 'Obras em ordem de linhagem', exact: true });
+}
+
+function trailItem(ohara: FrameLocator, title: string, year: number): Locator {
+  return trailList(ohara).getByRole('listitem').filter({ has: work(ohara, title, year) });
+}
+
+Then(
+  'the first work of the embedded trail is {string} from {int}',
+  async ({ page }, title: string, year: number) => {
+    const first = trailList(embeddedOhara(page)).getByRole('listitem').first();
+    await expect(first.getByRole('button', { name: `${title} (${year})`, exact: true })).toBeVisible();
+  },
+);
+
+Then(
+  'exactly one work of the embedded trail is marked {string}',
+  async ({ page }, mark: string) => {
+    await expect(trailList(embeddedOhara(page)).getByText(mark, { exact: true })).toHaveCount(1);
+  },
+);
+
+Then(
+  'the work {string} from {int} is marked {string}',
+  async ({ page }, title: string, year: number, mark: string) => {
+    await expect(trailItem(embeddedOhara(page), title, year).getByText(mark, { exact: true })).toBeVisible();
+  },
+);
+
+// Checked, not followed: the network guard fails any request outside the
+// local server, and the source is on another site.
+Then(
+  'the work {string} from {int} links to its source over https in a new tab',
+  async ({ page }, title: string, year: number) => {
+    const link = trailItem(embeddedOhara(page), title, year).getByRole('link');
+    await expect(link).toHaveCount(1);
+    await expect(link).toHaveAttribute('href', /^https:\/\//);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
+    await expect(link).toHaveAttribute('rel', /\bnoreferrer\b/);
+  },
+);

@@ -12,7 +12,7 @@ const TRAIL_TITLE = 'Sistemas Distribuídos & Arquitetura de Software';
 const TWO_TRAILS: TrailCard[] = [...TRAILS, { id: 'outra-trilha', title: 'Outra Trilha' }];
 
 // Dossier of 3 parts for Lamport 1978, none for the other works.
-const pc3 = (workId: string) => (workId === L ? 3 : 0);
+const dossiers3 = (workId: string) => (workId === L ? { parts: 3 } : null);
 
 /** The address the page is loaded at: `/fora` first, then the app at `/app<hash>`. */
 function loadAt(hash: string) {
@@ -96,7 +96,7 @@ afterEach(() => {
 describe('direct entry into a dossier part', () => {
   it('lands on part 2 of the work', () => {
     loadAt(`#/obras/${L}/partes/2`);
-    render(<App partCount={pc3} />);
+    render(<App dossiers={dossiers3} />);
     expect(screen.getByRole('heading', { level: 1, name: LAMPORT })).toBeInTheDocument();
     expect(screen.getByText('Parte 2 de 3')).toBeInTheDocument();
     expect(screen.queryByText(/não encontrado/)).not.toBeInTheDocument();
@@ -104,17 +104,17 @@ describe('direct entry into a dossier part', () => {
 
   it('accepts the first and the last part, and not one past the last', () => {
     loadAt(`#/obras/${L}/partes/1`);
-    const first = render(<App partCount={pc3} />);
+    const first = render(<App dossiers={dossiers3} />);
     expect(screen.getByText('Parte 1 de 3')).toBeInTheDocument();
     first.unmount();
 
     loadAt(`#/obras/${L}/partes/3`);
-    const last = render(<App partCount={pc3} />);
+    const last = render(<App dossiers={dossiers3} />);
     expect(screen.getByText('Parte 3 de 3')).toBeInTheDocument();
     last.unmount();
 
     loadAt(`#/obras/${L}/partes/4`);
-    render(<App partCount={pc3} />);
+    render(<App dossiers={dossiers3} />);
     expectNotFound();
   });
 
@@ -126,7 +126,7 @@ describe('direct entry into a dossier part', () => {
 
   it('"back" from the part lands on the trail', async () => {
     loadAt(`#/obras/${L}/partes/2`);
-    render(<App partCount={pc3} />);
+    render(<App dossiers={dossiers3} />);
     await goBack();
     expect(window.location.hash).toBe(`#/trilhas/${T}`);
     expect(trailHeading()).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('direct entry into a dossier part', () => {
 
   it('the link to the trail on the part goes back to the trail, not forward', async () => {
     loadAt(`#/obras/${L}/partes/2`);
-    render(<App partCount={pc3} />);
+    render(<App dossiers={dossiers3} />);
     const length = window.history.length;
     const link = screen.getByRole('link', { name: /trilha/ });
     expect(link.getAttribute('href')).toBe(`#/trilhas/${T}`);

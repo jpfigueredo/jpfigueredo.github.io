@@ -24,11 +24,4 @@ describe('App without prefers-reduced-motion', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Domain-Driven Design \(/ }));
     expect(screen.getByRole('dialog').style.opacity).toBe('0');
   });
-
-  it('still draws the edges in, starting transparent', () => {
-    const { container } = render(<App />);
-    const edge = container.querySelector('path.edge');
-    expect(edge).not.toBeNull();
-    expect(edge!.getAttribute('opacity')).toBe('0');
-  });
 });

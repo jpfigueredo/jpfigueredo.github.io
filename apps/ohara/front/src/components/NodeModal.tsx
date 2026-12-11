@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import type { Trail, TrailNode, Source } from '../types';
+import type { Trail, TrailNode } from '../types';
 import { connections } from '../domain/graph';
 import { INSTANT, usePrefersInstantMotion } from '../motion';
+import { sourceLink } from '../sourceLink';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -31,25 +32,6 @@ function trapTab(e: KeyboardEvent, dialog: HTMLElement) {
     e.preventDefault();
     first.focus();
   }
-}
-
-function ctaFor(s: Source): { label: string; href: string; kind: string } | null {
-  if (s.sourceType === 'free' && s.url) {
-    return { label: 'Ler fonte oficial', href: s.url, kind: 'free' };
-  }
-  if (s.url) {
-    return { label: 'Ver na fonte', href: s.url, kind: 'retail' };
-  }
-  if (s.query) {
-    // Plain search link with no affiliate tag: if one is added, it belongs in
-    // config, so the link and its tracking can change without a code change.
-    return {
-      label: 'Adquirir na Amazon',
-      href: `https://www.amazon.com.br/s?k=${encodeURIComponent(s.query)}`,
-      kind: 'retail',
-    };
-  }
-  return null;
 }
 
 export function NodeModal({
@@ -215,7 +197,7 @@ export function NodeModal({
               <h3>Fontes</h3>
               <div className="modal__sources">
                 {node.sources.map((s, i) => {
-                  const cta = ctaFor(s);
+                  const cta = sourceLink(s);
                   return (
                     <div key={i} className="source">
                       <span className={`tag tag--${s.sourceType === 'free' ? 'free' : 'retail'}`}>

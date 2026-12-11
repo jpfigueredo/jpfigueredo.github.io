@@ -54,10 +54,3 @@ export interface Trail {
   nodes: TrailNode[];
   edges: TrailEdge[];
 }
-
-/** Estado exibível derivado das fontes do nó (sem ownership, que é runtime/local). */
-export type NodeState = 'free' | 'retail';
-
-export function primaryState(node: TrailNode): NodeState {
-  return node.sources.some((s) => s.sourceType === 'free') ? 'free' : 'retail';
-}

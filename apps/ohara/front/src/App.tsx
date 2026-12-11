@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { OharaHome } from './OharaHome';
 import { TrailScreen } from './TrailScreen';
@@ -9,10 +9,14 @@ import { parseRoute, toHash, type Route } from './routes';
 import { closeLayer, ensureBaseUnderLayer, go, openLayer, useRouter } from './router';
 import { isFramed } from './frame';
 import type { TrailNode } from './types';
-
-/** How many parts the dossier of a work has. The data has no dossier yet. */
-export type PartCount = (workId: string) => number;
-const NO_PARTS: PartCount = () => 0;
+import {
+  NO_DOSSIERS,
+  NO_PROGRESS,
+  partCountFrom,
+  type DossierCatalog,
+  type PartCount,
+  type ProgressReader,
+} from './domain/study';
 
 type Screen =
   | { kind: 'home' }
@@ -59,14 +63,19 @@ function resolve(route: Route, trails: TrailCard[], partCount: PartCount): Scree
 
 const trailHash = (trailId: string) => toHash({ kind: 'trail', trailId });
 
+// The data has no dossier and nothing stores progress yet: both default to empty.
 export default function App({
   trails = TRAILS,
-  partCount = NO_PARTS,
+  dossiers = NO_DOSSIERS,
+  progress = NO_PROGRESS,
 }: {
   trails?: TrailCard[];
-  partCount?: PartCount;
+  dossiers?: DossierCatalog;
+  progress?: ProgressReader;
 }) {
   const { hash, closing } = useRouter();
+  // The part route counts parts from the same catalog the trail list shows.
+  const partCount = useMemo(() => partCountFrom(dossiers), [dossiers]);
   const [framed] = useState(() => isFramed());
 
   // A direct entry into a work or a part gets the trail under it, once.
@@ -94,7 +103,10 @@ export default function App({
         key={s.trailId}
         trailId={s.trailId}
         selectedId={s.selectedId}
+        dossiers={dossiers}
+        progress={progress}
         onOpen={(workId) => openLayer(toHash({ kind: 'work', workId }), workOpen)}
+        onStart={(workId, part) => openLayer(toHash({ kind: 'part', workId, part }), workOpen)}
         onClose={() => closeLayer(base)}
         onBack={trails.length > 1 ? () => go(toHash({ kind: 'home' })) : undefined}
       />

@@ -30,6 +30,25 @@ function focusables(dialog: HTMLElement) {
   return Array.from(dialog.querySelectorAll<HTMLElement>('a[href], button:not([disabled])'));
 }
 
+describe('NodeModal source links', () => {
+  it('never puts a javascript: or data: address in a link; such a source falls back to its search', () => {
+    const risky: TrailNode = {
+      id: 'risky',
+      type: 'paper',
+      label: 'Risky',
+      year: 2000,
+      sources: [
+        { sourceType: 'free', url: 'javascript:alert(1)', query: 'risky paper' },
+        { sourceType: 'retail', url: 'data:text/html,<script>alert(1)</script>' },
+      ],
+    };
+    const trail: Trail = { trail: { id: 't', title: 'T', tags: [] }, nodes: [risky], edges: [] };
+    render(<NodeModal node={risky} trail={trail} onClose={() => {}} onNavigate={() => {}} />);
+    const hrefs = Array.from(screen.getByRole('dialog').querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual(['https://www.amazon.com.br/s?k=risky%20paper']);
+  });
+});
+
 describe('NodeModal accessibility', () => {
   it('is labelled by its title', () => {
     const { dialog } = openFromNode();
